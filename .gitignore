@@ -20,3 +20,6 @@
 # Vivado artifacts
 /.Xil
 *.jou
+
+# Other
+clockInfo.txt
