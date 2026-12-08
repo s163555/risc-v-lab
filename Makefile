@@ -2,9 +2,14 @@
 doit:
 	sbt run
 
+# RISC-V toolchain prefix, override it if yours is named differently, e.g.
+#   make test CC=riscv-none-elf     xPack toolchain
+#   make test CC=riscv64-elf        Homebrew toolchain
+CC = riscv64-unknown-elf
+
 # Run the test
 test:
-	$(MAKE) CC=riscv64-unknown-elf -C tests
+	$(MAKE) CC=$(CC) -C tests
 	sbt test
 
 slides:
@@ -22,11 +27,14 @@ nexys:
 	python3 vivado/check_xdc.py
 
 # Synthesize, place and route, and write a bitstream with Vivado in Docker
-# Set VIVADO_IMAGE to the image that contains your Vivado installation
-VIVADO_IMAGE ?= vivado:local
+# The image is detected automatically, override with: make bit VIVADO_IMAGE=repo:tag
+VIVADO_IMAGE ?= $(shell docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -i -m1 vivado)
 
 bit: nexys
 	@mkdir -p build/vivado
+	@command -v docker >/dev/null || { echo "ERROR: docker not found. Install Docker Desktop or OrbStack."; exit 1; }
+	@test -n "$(VIVADO_IMAGE)" || { echo "ERROR: no Vivado image found. Run 'docker images', then: make bit VIVADO_IMAGE=repository:tag"; exit 1; }
+	@echo "Building with $(VIVADO_IMAGE), this is slow the first time"
 	docker run --rm --platform linux/amd64 -v "$(PWD)":/work -w /work $(VIVADO_IMAGE) \
 		vivado -mode batch -source vivado/build.tcl -journal build/vivado/vivado.jou -log build/vivado/vivado.log
 

@@ -1,5 +1,7 @@
 # Nexys 4 DDR / Nexys A7-100T flow
 
+**New here? Follow [QUICKSTART.md](QUICKSTART.md) first.** This file is the reference behind it.
+
 This directory holds the Vivado side of the project:
 
 | file | purpose |
