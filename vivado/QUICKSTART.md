@@ -79,21 +79,52 @@ openFPGALoader -b nexys_a7_100 -f build/vivado/Nexys4Top.bit
 * `LED[15:8]`, the upper eight LEDs: follow switches 8 to 15
 * `BTNC`, the center button: resets the design, the walking LED starts over
 
-Then the serial port:
+Then the serial port. macOS creates `/dev/tty.usbserial-*` only if the FTDI VCP driver is
+installed, so use the driver-free monitor instead:
 
 ```bash
-ls /dev/tty.usb*                                  # find the name
-screen /dev/tty.usbserial-XXXXXXXX 115200         # use the name from above
+sudo python3 vivado/uartmon.py        # sudo, for the same reason make prog needs it
+```
+
+Expected:
+
+```
+opened channel b at 115200 baud, waiting for the board
+press BTNC on the board to send the greeting again, Ctrl-C to stop
 ```
 
 **Now press the center button.** The greeting is sent once at start-up, so nothing appears
-until you reset after opening the terminal. Expected:
+until you reset after opening the monitor. Expected:
 
 ```
 Hello from the Nexys 4 DDR at 100000000 Hz
 ```
 
-Leave `screen` with Ctrl-A followed by K.
+Stop with Ctrl-C.
+
+Why not `screen`: the board uses a single FTDI FT2232H, USB id `0403:6010`. Channel A is the
+JTAG cable that openFPGALoader drives, channel B is the UART. `vivado/uartmon.py` opens
+channel B through libftdi, which is already installed as a dependency of openFPGALoader, so no
+driver, no system extension and no reboot are needed.
+
+If you prefer a normal terminal, install the FTDI VCP driver from
+[ftdichip.com/drivers/vcp-drivers](https://ftdichip.com/drivers/vcp-drivers/), approve the
+system extension in System Settings, Privacy and Security, reboot, and then use the channel B
+node, which is the second of the two that appear:
+
+```bash
+ls /dev/cu.usbserial-*
+screen /dev/cu.usbserial-XXXXXXXX 115200          # Ctrl-A then K to leave
+```
+
+If the monitor cannot open the device at all, check that the board enumerates:
+
+```bash
+system_profiler SPUSBDataType | grep -i -B2 -A8 -E 'ftdi|digilent|0403'
+```
+
+That has to show vendor `0x0403` and product `0x6010`. If it does not, the problem is the USB
+cable or the board, not the driver.
 
 ## Step 5: read the two numbers for the abstract
 
@@ -156,6 +187,9 @@ The work plan is in `README.md`, which is the course slide deck.
 | `cannot find port io_xyz` in Vivado | XDC and Verilog disagree, same check as above |
 | `value U is not a member of Int` | a Scala file misses `import chisel3._` |
 | openFPGALoader finds no cable | charge-only USB cable, board off, or MODE jumper not on JTAG |
-| nothing on the serial terminal | press the center button after opening `screen` |
+| `no matches found: /dev/tty.usb*` | normal on macOS without the FTDI VCP driver, use `python3 vivado/uartmon.py` |
+| `libftdi1 not found` | `brew install libftdi` |
+| `cannot open the FTDI device` | run it with `sudo`, otherwise close whatever holds the cable and replug |
+| nothing on the serial terminal | press the center button after starting the monitor |
 | LEDs stay dark after programming | press the center button, and check the bitstream was built from `Nexys4Top` |
 | `make clean` deleted your files | it runs `git clean -fd`, commit your work first |

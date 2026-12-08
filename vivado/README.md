@@ -6,9 +6,11 @@ This directory holds the Vivado side of the project:
 
 | file | purpose |
 |------|---------|
+| `QUICKSTART.md` | step by step runbook, start here |
 | `Nexys4DDR.xdc` | pin assignments and the 100 MHz clock constraint for the board top level |
 | `build.tcl` | batch flow: synthesis, place and route, reports, bitstream |
 | `check_xdc.py` | checks that the XDC and the generated Verilog still agree |
+| `uartmon.py` | serial monitor over libftdi, works on macOS without the FTDI VCP driver |
 
 The top level is `src/main/scala/Nexys4Top.scala`. It is a board bring-up design: a rotating
 heartbeat on `LED[7:0]`, `SW[15:8]` mirrored to `LED[15:8]`, and a string sent over the UART.

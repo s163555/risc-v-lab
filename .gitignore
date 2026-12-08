@@ -23,3 +23,7 @@
 
 # Other
 clockInfo.txt
+
+# Python
+__pycache__/
+*.pyc
