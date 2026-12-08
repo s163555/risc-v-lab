@@ -5,7 +5,7 @@ doit:
 # RISC-V toolchain prefix, override it if yours is named differently, e.g.
 #   make test CC=riscv-none-elf     xPack toolchain
 #   make test CC=riscv64-elf        Homebrew toolchain
-CC = riscv64-unknown-elf
+CC = riscv-none-elf
 
 # Run the test
 test:
@@ -35,9 +35,9 @@ bit: nexys
 	@command -v docker >/dev/null || { echo "ERROR: docker not found. Install Docker Desktop or OrbStack."; exit 1; }
 	@test -n "$(VIVADO_IMAGE)" || { echo "ERROR: no Vivado image found. Run 'docker images', then: make bit VIVADO_IMAGE=repository:tag"; exit 1; }
 	@echo "Building with $(VIVADO_IMAGE), this is slow the first time"
-	docker run --rm --platform linux/amd64 -v "$(PWD)":/work -w /work $(VIVADO_IMAGE) \
+	docker run --rm --platform linux/amd64 --mac-address="ba:a5:c4:cc:a0:72" -v "$(PWD)":/work -w /work $(VIVADO_IMAGE) \
 		vivado -mode batch -source vivado/build.tcl -journal build/vivado/vivado.jou -log build/vivado/vivado.log
 
-# Program the board, this has to run on the macOS host because Docker has no USB access
+# Program the board, this has to run on the macOS host because Docker has no USB access (needs sudo)
 prog:
-	openFPGALoader -b nexys_a7_100 build/vivado/Nexys4Top.bit
+	sudo openFPGALoader -b nexys_a7_100 build/vivado/Nexys4Top.bit
