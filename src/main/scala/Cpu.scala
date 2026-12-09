@@ -34,11 +34,41 @@ class Cpu(program: Seq[Long]) extends Module {
   // the instruction that is being executed right now
   val instr = memory(pc)
 
-  // TODO step 2: fetch, decode, execute, write back.
   // The instruction `ecall` has the value 0x73 and is the last instruction of every
   // test program, so the real halt condition is: instr === "h73".U
-  io.halted := true.B
+  val opcode = instr(6,0)
+  val rd = instr(11,7)
+  val funct3 = instr(14,12)
+  val rs1 = instr(19,15)
+  val rs2 = instr(24,20)
+  val funct7 = instr(31,25)
+  val immediate = instr(31,20).asSInt.pad(32).asUInt
 
+  val result = WireDefault(0.U(32.W))
+  val writeBack = WireDefault(false.B)
+
+  io.halted := instr === "h73".U
+
+  when(!io.halted) {
+    switch(opcode) {
+      is("b0010011".U) { // immediate add
+        when(funct3 === "b000".U) {
+          writeBack := true.B
+          result := regs(rs1) + immediate
+        }
+      }
+      is("b0110011".U) { // register add
+        when(funct3 === "b000".U && funct7 === "b0000000".U) {
+          writeBack := true.B
+          result := regs(rs1) + regs(rs2)
+        }
+      }
+    }
+    pc := pc + 1.U
+    when(writeBack && rd =/= 0.U) {
+      regs(rd) := result
+    }
+  }
   io.dbgRegs := regs
 
 }
