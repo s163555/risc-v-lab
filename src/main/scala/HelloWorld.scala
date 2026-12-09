@@ -6,7 +6,7 @@ import lib.peripherals.MemoryMappedUart.UartPins
 
 object HelloWorld extends App {
   emitVerilog(
-    new HelloWorld(50000000, 9600),
+    new HelloWorld(100000000, 9600),
     Array("--target-dir", "generated")
   )
 }

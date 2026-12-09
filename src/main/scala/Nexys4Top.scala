@@ -5,7 +5,7 @@ import lib.peripherals.{MemoryMappedUart, StringStreamer}
 
 object Nexys4Top extends App {
   emitVerilog(
-    new Nexys4Top(100000000, 115200),
+    new Nexys4Top(100000000, 9600),
     Array("--target-dir", "generated/nexys4")
   )
 }
