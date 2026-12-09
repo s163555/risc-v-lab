@@ -10,9 +10,9 @@ object Basys3Top extends App {
   )
 }
 
-/** Board bring-up ("blinking LED") top level for the Digilent Nexys 4 DDR / Nexys A7-100T.
+/** Board bring-up ("blinking LED") top level for the Digilent Basys3.
   *
-  * Pin assignments live in `vivado/Nexys4DDR.xdc`, which uses the exact port names of this
+  * Pin assignments live in `vivado/Basys3.xdc`, which uses the exact port names of this
   * module (`clock`, `reset`, `io_led`, `io_sw`, ...). Keep the two in sync.
   *
   * What it exercises:
@@ -75,7 +75,7 @@ class Basys3Top(
   val sysReset = reset.asBool || !porDone
 
   withReset(sysReset) {
-    val stringStreamer = StringStreamer(s"Hello from the Nexys 4 DDR at $freq Hz\n")
+    val stringStreamer = StringStreamer(s"Hello from the Basys3 at $freq Hz\n")
 
     val mmUart = MemoryMappedUart(
       freq,

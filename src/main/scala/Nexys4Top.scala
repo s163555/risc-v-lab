@@ -75,7 +75,7 @@ class Nexys4Top(
   val sysReset = reset.asBool || !porDone
 
   withReset(sysReset) {
-    val stringStreamer = StringStreamer(s"Hello from the Nexys 4 DDR at $freq Hz\n")
+    val stringStreamer = StringStreamer(s"Hello from the Nexys4 DDR at $freq Hz\n")
 
     val mmUart = MemoryMappedUart(
       freq,
