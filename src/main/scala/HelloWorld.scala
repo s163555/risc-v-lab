@@ -20,7 +20,7 @@ class HelloWorld(freq: Int, baud: Int) extends Module {
     val uart = UartPins()
   })
 
-  val stringStreamer = StringStreamer("Hello World!\n")
+  val stringStreamer = StringStreamer("Hello World!\r\n")
 
   val mmUart = MemoryMappedUart(
     freq,

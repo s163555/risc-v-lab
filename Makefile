@@ -24,11 +24,11 @@ clean:
 # Generate Verilog for the Nexys 4 DDR board top level and check the pin assignments
 nexys:
 	sbt "runMain Nexys4Top"
-	python3 vivado/check_xdc.py
+	python3 vivado/check_xdc.py nexys4
 
 basys:
 	sbt "runMain Basys3Top"
-	python3 vivado/check_xdc.py
+	python3 vivado/check_xdc.py basys3
 
 
 # Synthesize, place and route, and write a bitstream with Vivado in Docker
@@ -53,7 +53,16 @@ basys_bit: basys
 
 # Program the board, this has to run on the macOS host because Docker has no USB access (needs sudo)
 nexys_prog:
-	sudo openFPGALoader -b nexys_a7_100 build/vivado/Nexys4Top.bit
+	openocd -c "set BITSTREAM build/vivado/Nexys4Top.bit" -f vivado/prog.cfg
 
 basys_prog:
-	sudo openFPGALoader -b basys3 build/vivado/Basys3Top.bit
+	openocd -c "set BITSTREAM build/vivado/Basys3Top.bit" -f vivado/prog.cfg
+
+# Serial monitor settings (override with: make monitor BAUD=9600 PORT=/dev/cu.usbserial-...)
+BAUD ?= 9600
+PORT ?= $(firstword $(wildcard /dev/cu.usbserial-*1))
+
+monitor:
+	@test -n "$(PORT)" || { echo "ERROR: No Digilent UART (/dev/cu.usbserial-*1) found."; exit 1; }
+	@echo "Listening on $(PORT) at $(BAUD) baud (Press Ctrl+C to exit)..."
+	@python3 -c 'import fcntl, os, sys, termios; fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK); fcntl.fcntl(fd, fcntl.F_SETFL, 0); a = termios.tcgetattr(fd); a[0] &= ~(termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON); a[1] &= ~termios.OPOST; a[2] = (a[2] & ~(termios.CSIZE | termios.PARENB)) | termios.CS8 | termios.CREAD | termios.CLOCAL; a[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN); a[4] = a[5] = getattr(termios, "B" + sys.argv[2]); a[6][termios.VMIN] = 1; a[6][termios.VTIME] = 0; termios.tcsetattr(fd, termios.TCSANOW, a); exec("try:\n while True: os.write(1, os.read(fd, 64))\nexcept KeyboardInterrupt:\n os.close(fd)\n print(\"\\nDisconnected.\")")' $(PORT) $(BAUD)
