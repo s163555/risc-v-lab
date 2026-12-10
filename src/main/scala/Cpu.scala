@@ -3,8 +3,7 @@ import chisel3.util._
 
 /** The RISC-V processor.
   *
-  * This is the file you build up step by step. Right now it is an empty shell that
-  * only contains the three things every step needs:
+  * This is the file you build up step by step. In the beginning, it contains the three things every step needs:
   *  - `memory`, the program to execute, loaded from an .elf file by the test
   *  - `regs`, the register file
   *  - `pc`, the program counter, as a word address (byte address / 4)
@@ -44,12 +43,14 @@ class Cpu(program: Seq[Long]) extends Module {
   val funct7 = instr(31,25)
   val immediate = instr(31,20).asSInt.pad(32).asUInt
   val uImmediate = Cat(instr(31,12), 0.U(12.W))
+  val bImmediate = Cat(instr(31), instr(7), instr(30,25), instr(11,8), 0.U(1.W)).asSInt.pad(32).asUInt
   val op1 = regs(rs1)
   val op2 = Mux(opcode === "b0010011".U, immediate, regs(rs2))
   val shamt = op2(4,0)
 
   val result = WireDefault(0.U(32.W))
   val writeBack = WireDefault(false.B)
+  val branchTaken = WireDefault(false.B)
 
   io.halted := instr === "h73".U
 
@@ -96,8 +97,22 @@ class Cpu(program: Seq[Long]) extends Module {
         writeBack := true.B
         result := uImmediate
       }
+      is("b1100011".U) { // branch instructions
+        switch(funct3) {
+          is("b000".U) { branchTaken := op1 === op2 } // beq
+          is("b001".U) { branchTaken := op1 =/= op2 } // bne
+          is("b100".U) { branchTaken := op1.asSInt < op2.asSInt} // blt
+          is("b101".U) { branchTaken := op1.asSInt >= op2.asSInt} // bge
+          is("b110".U) { branchTaken := op1 < op2 } // bltu
+          is("b111".U) { branchTaken := op1 >= op2} // bgeu
+        }
+      }
     }
-    pc := pc + 1.U
+    when(branchTaken) {
+      pc := pc + bImmediate(31,2)
+    }.otherwise {
+      pc := pc + 1.U
+    }
     when(writeBack && rd =/= 0.U) {
       regs(rd) := result
     }
