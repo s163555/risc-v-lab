@@ -44,6 +44,8 @@ class Cpu(program: Seq[Long]) extends Module {
   val funct7 = instr(31,25)
   val immediate = instr(31,20).asSInt.pad(32).asUInt
   val uImmediate = Cat(instr(31,12), 0.U(12.W))
+  val op1 = regs(rs1)
+  val op2 = Mux(opcode === "b0010011".U, immediate, regs(rs2))
 
   val result = WireDefault(0.U(32.W))
   val writeBack = WireDefault(false.B)
@@ -52,16 +54,26 @@ class Cpu(program: Seq[Long]) extends Module {
 
   when(!io.halted) {
     switch(opcode) {
-      is("b0010011".U) { // add immediate
-        when(funct3 === "b000".U) {
-          writeBack := true.B
-          result := regs(rs1) + immediate
-        }
-      }
-      is("b0110011".U) { // add register
-        when(funct3 === "b000".U && funct7 === "b0000000".U) {
-          writeBack := true.B
-          result := regs(rs1) + regs(rs2)
+
+      is("b0010011".U, "b0110011".U) { // addi and add
+        writeBack := true.B
+        switch(funct3) {
+          is("b000".U) {// addi, add, sub
+            when(opcode === "b0110011".U && funct7 === "b0100000".U) {
+              result := op1 - op2 // sub
+            }.otherwise {
+              result := op1 + op2 // add / addi
+            }
+          }
+          is("b100".U) { // xor, xori
+            result := op1 ^ op2
+          }
+          is("b110".U) { // or, ori
+            result := op1 | op2
+          }
+          is("b111".U) { // and, andi
+            result := op1 & op2
+          }
         }
       }
       is("b0110111".U) { // load upper immediate
