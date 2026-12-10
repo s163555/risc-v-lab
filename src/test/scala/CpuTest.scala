@@ -94,6 +94,7 @@ class CpuTest extends AnyFlatSpec with ChiselScalatestTester {
         dut.clock.step()
         cycles += 1
       }
+      dut.clock.step(5) // let pipeline drain before reading register
 
       if (!dut.io.halted.peek().litToBoolean) {
         result = s"TIMEOUT, still running after $cycles cycles"
