@@ -26,17 +26,16 @@ class Cpu(
     val dbgRegs = Output(Vec(32, UInt(32.W)))
   })
 
+  /*--- Pipeline phase 1: FETCH --- */
   // the program, this is your instruction memory
   val memory = VecInit(program.map(_.U(32.W)))
   val textStartWord = (textStart >> 2).U(30.W)
-  // the register file
-  val regs = RegInit(VecInit(Seq.fill(32)(0.U(32.W))))
-  // the program counter, counts words, not bytes, so it is 2 bits narrower
   val pc = RegInit(textStartWord)
   val nextPc = WireDefault(pc + 1.U)
-  // others
   val instr = memory(pc - textStartWord)
-
+  /*--- Pipeline phase 2: DECODE --- */
+  // the register file
+  val regs = RegInit(VecInit(Seq.fill(32)(0.U(32.W))))
   val opcode = instr(6,0)
   val rd = instr(11,7)
   val funct3 = instr(14,12)
@@ -53,9 +52,13 @@ class Cpu(
   val op2 = Mux(opcode === "b0010011".U, immediate, regs(rs2))
   val shamt = op2(4,0)
 
+  /*--- Pipeline phase 3: EXECUTE --- */
   val loadAddr = op1 + immediate
   val storeAddr = op1 + sImmediate
+  val result = WireDefault(0.U(32.W))
+  val writeBack = WireDefault(false.B)
 
+  /*--- Pipeline phase 4: MEMORY --- */
   val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
   val dataStartWord = (dataStart >> 2).U(30.W)
   val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
@@ -67,18 +70,16 @@ class Cpu(
   val mem1 = Mem(4096, UInt(8.W))
   val mem2 = Mem(4096, UInt(8.W))
   val mem3 = Mem(4096, UInt(8.W))
+
   // track writing to RAM
   val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(false.B)))
   val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(false.B)))
-
   val loadWordIdx = loadAddr(13,2)
   val inProgRange = (loadAddr(31,2) >= textStartWord) && (loadAddr(31,2) < (textStartWord + program.length.U))
   val progWordIdx = loadAddr(31,2) - textStartWord
-
   val ramWord = Cat(mem3(loadWordIdx), mem2(loadWordIdx), mem1(loadWordIdx), mem0(loadWordIdx))
   val useDataInit = inDataRange && !dataWritten(dataWordIdx)
   val useProgInit = inProgRange && !progWritten(progWordIdx)
-
   val loadWord = Mux(useDataInit, dataInitVec(dataWordIdx),
                  Mux(useProgInit, memory(progWordIdx), ramWord))
   val loadByte = MuxLookup(loadAddr(1,0), 0.U(8.W), Seq(
@@ -91,8 +92,6 @@ class Cpu(
 
   io.halted := instr === "h73".U
 
-  val result = WireDefault(0.U(32.W))
-  val writeBack = WireDefault(false.B)
 
   when(!io.halted) {
     switch(opcode) {
@@ -206,6 +205,7 @@ class Cpu(
         nextPc := (op1 + immediate)(31,2)
       }
     }
+    /*--- Pipeline phase 5: WRITEBACK --- */
     pc := nextPc
 
     when(writeBack && rd =/= 0.U) {
