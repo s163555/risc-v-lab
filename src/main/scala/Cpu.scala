@@ -46,6 +46,7 @@ class Cpu(program: Seq[Long]) extends Module {
   val uImmediate = Cat(instr(31,12), 0.U(12.W))
   val op1 = regs(rs1)
   val op2 = Mux(opcode === "b0010011".U, immediate, regs(rs2))
+  val shamt = op2(4,0)
 
   val result = WireDefault(0.U(32.W))
   val writeBack = WireDefault(false.B)
@@ -54,7 +55,6 @@ class Cpu(program: Seq[Long]) extends Module {
 
   when(!io.halted) {
     switch(opcode) {
-
       is("b0010011".U, "b0110011".U) { // addi and add
         writeBack := true.B
         switch(funct3) {
@@ -73,6 +73,22 @@ class Cpu(program: Seq[Long]) extends Module {
           }
           is("b111".U) { // and, andi
             result := op1 & op2
+          }
+          is("b010".U) { // slt, slti (signed int comparison)
+            result := (op1.asSInt < op2.asSInt).asUInt
+          }
+          is("b011".U) { // sltu, sltiu (unsigned int comparison)
+            result := (op1 < op2).asUInt
+          }
+          is("b001".U) { // sll, slli
+            result := (op1 << shamt)(31,0)
+          }
+          is("b101".U) { // srl, srli, sra, srai 
+            when(funct7 === "b0100000".U) {
+              result := (op1.asSInt >> shamt).asUInt // arithmetic right shift
+            }.otherwise {
+              result := op1 >> shamt // logical right shift
+            }
           }
         }
       }
