@@ -43,6 +43,7 @@ class Cpu(program: Seq[Long]) extends Module {
   val rs2 = instr(24,20)
   val funct7 = instr(31,25)
   val immediate = instr(31,20).asSInt.pad(32).asUInt
+  val uImmediate = Cat(instr(31,12), 0.U(12.W))
 
   val result = WireDefault(0.U(32.W))
   val writeBack = WireDefault(false.B)
@@ -51,17 +52,21 @@ class Cpu(program: Seq[Long]) extends Module {
 
   when(!io.halted) {
     switch(opcode) {
-      is("b0010011".U) { // immediate add
+      is("b0010011".U) { // add immediate
         when(funct3 === "b000".U) {
           writeBack := true.B
           result := regs(rs1) + immediate
         }
       }
-      is("b0110011".U) { // register add
+      is("b0110011".U) { // add register
         when(funct3 === "b000".U && funct7 === "b0000000".U) {
           writeBack := true.B
           result := regs(rs1) + regs(rs2)
         }
+      }
+      is("b0110111".U) { // load upper immediate
+        writeBack := true.B
+        result := uImmediate
       }
     }
     pc := pc + 1.U
