@@ -96,7 +96,7 @@ class Cpu(
 
   when(!io.halted) {
     switch(opcode) {
-      is("b0010011".U, "b0110011".U) { // addi and add
+      is("b0010011".U, "b0110011".U) { // alu operations (r-type and i-type)
         writeBack := true.B
         switch(funct3) {
           is("b000".U) {// addi, add, sub
