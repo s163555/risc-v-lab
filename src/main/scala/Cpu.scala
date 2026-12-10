@@ -10,7 +10,12 @@ import chisel3.util._
   *
   * @param program the instructions of the program to run
   */
-class Cpu(program: Seq[Long]) extends Module {
+class Cpu(
+  program: Seq[Long],
+  data: Seq[Long] = Seq.empty,
+  dataStart: Long = 0L,
+  textStart: Long = 0L
+  ) extends Module {
 
   val io = IO(new Bundle {
 
@@ -23,18 +28,15 @@ class Cpu(program: Seq[Long]) extends Module {
 
   // the program, this is your instruction memory
   val memory = VecInit(program.map(_.U(32.W)))
-
-  // the register file. A Reg makes it easy to debug, a SyncReadMem is smaller later on.
+  val textStartWord = (textStart >> 2).U(30.W)
+  // the register file
   val regs = RegInit(VecInit(Seq.fill(32)(0.U(32.W))))
-
   // the program counter, counts words, not bytes, so it is 2 bits narrower
-  val pc = RegInit(0.U(30.W))
+  val pc = RegInit(textStartWord)
+  val nextPc = WireDefault(pc + 1.U)
+  // others
+  val instr = memory(pc - textStartWord)
 
-  // the instruction that is being executed right now
-  val instr = memory(pc)
-
-  // The instruction `ecall` has the value 0x73 and is the last instruction of every
-  // test program, so the real halt condition is: instr === "h73".U
   val opcode = instr(6,0)
   val rd = instr(11,7)
   val funct3 = instr(14,12)
@@ -44,15 +46,53 @@ class Cpu(program: Seq[Long]) extends Module {
   val immediate = instr(31,20).asSInt.pad(32).asUInt
   val uImmediate = Cat(instr(31,12), 0.U(12.W))
   val bImmediate = Cat(instr(31), instr(7), instr(30,25), instr(11,8), 0.U(1.W)).asSInt.pad(32).asUInt
+  val jImmediate = Cat(instr(31), instr(19,12), instr(20), instr(30,21), 0.U(1.W)).asSInt.pad(32).asUInt
+  val sImmediate = Cat(instr(31,25), instr(11,7)).asSInt.pad(32).asUInt
+
   val op1 = regs(rs1)
   val op2 = Mux(opcode === "b0010011".U, immediate, regs(rs2))
   val shamt = op2(4,0)
 
-  val result = WireDefault(0.U(32.W))
-  val writeBack = WireDefault(false.B)
-  val branchTaken = WireDefault(false.B)
+  val loadAddr = op1 + immediate
+  val storeAddr = op1 + sImmediate
+
+  val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
+  val dataStartWord = (dataStart >> 2).U(30.W)
+  val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
+  val inDataRange = (data.nonEmpty).B && (loadAddr(31,2) >= dataStartWord) && (loadAddr(31,2) < dataEndWord)
+  val dataWordIdx = (loadAddr(31,2) - dataStartWord)
+
+  // 4-byte RAM banks
+  val mem0 = Mem(4096, UInt(8.W))
+  val mem1 = Mem(4096, UInt(8.W))
+  val mem2 = Mem(4096, UInt(8.W))
+  val mem3 = Mem(4096, UInt(8.W))
+  // track writing to RAM
+  val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(false.B)))
+  val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(false.B)))
+
+  val loadWordIdx = loadAddr(13,2)
+  val inProgRange = (loadAddr(31,2) >= textStartWord) && (loadAddr(31,2) < (textStartWord + program.length.U))
+  val progWordIdx = loadAddr(31,2) - textStartWord
+
+  val ramWord = Cat(mem3(loadWordIdx), mem2(loadWordIdx), mem1(loadWordIdx), mem0(loadWordIdx))
+  val useDataInit = inDataRange && !dataWritten(dataWordIdx)
+  val useProgInit = inProgRange && !progWritten(progWordIdx)
+
+  val loadWord = Mux(useDataInit, dataInitVec(dataWordIdx),
+                 Mux(useProgInit, memory(progWordIdx), ramWord))
+  val loadByte = MuxLookup(loadAddr(1,0), 0.U(8.W), Seq(
+    0.U -> loadWord(7,0),
+    1.U -> loadWord(15,8),
+    2.U -> loadWord(23,16),
+    3.U -> loadWord(31,24)
+  ))
+  val loadHalf = Mux(loadAddr(1) === 0.U, loadWord(15,0), loadWord(31,16))
 
   io.halted := instr === "h73".U
+
+  val result = WireDefault(0.U(32.W))
+  val writeBack = WireDefault(false.B)
 
   when(!io.halted) {
     switch(opcode) {
@@ -99,20 +139,75 @@ class Cpu(program: Seq[Long]) extends Module {
       }
       is("b1100011".U) { // branch instructions
         switch(funct3) {
-          is("b000".U) { branchTaken := op1 === op2 } // beq
-          is("b001".U) { branchTaken := op1 =/= op2 } // bne
-          is("b100".U) { branchTaken := op1.asSInt < op2.asSInt} // blt
-          is("b101".U) { branchTaken := op1.asSInt >= op2.asSInt} // bge
-          is("b110".U) { branchTaken := op1 < op2 } // bltu
-          is("b111".U) { branchTaken := op1 >= op2} // bgeu
+          is("b000".U) { when(op1 === op2) { nextPc := pc + bImmediate(31,2)} } // beq
+          is("b001".U) { when(op1 =/= op2) { nextPc := pc + bImmediate(31,2)} } // bne
+          is("b100".U) { when(op1.asSInt < op2.asSInt) { nextPc := pc + bImmediate(31,2)} } // blt
+          is("b101".U) { when(op1.asSInt >= op2.asSInt) { nextPc := pc + bImmediate(31,2)} } // bge
+          is("b110".U) { when( op1 < op2) { nextPc := pc + bImmediate(31,2)} } // bltu
+          is("b111".U) { when(op1 >= op2) { nextPc := pc + bImmediate(31,2)} } // bgeu
         }
       }
+      is("b0010111".U) { // auipc
+        writeBack := true.B
+        result := Cat(pc, 0.U(2.W)) + uImmediate // add upper immediate to pc
+      }
+      is("b0000011".U) { // load
+        writeBack := true.B
+        switch(funct3) {
+          is("b000".U) { result := loadByte.asSInt.pad(32).asUInt } // lb (sign-extended)
+          is("b001".U) { result := loadHalf.asSInt.pad(32).asUInt } // lh
+          is("b010".U) { result := loadWord } // lw
+          is("b100".U) { result := loadByte } // lbu (zero-extended)
+          is("b101".U) { result := loadHalf } // lhu
+        }
+      }
+      is("b0100011".U) { // store
+        val wIdx = storeAddr(13,2)
+        val storeInData = (data.nonEmpty).B && (storeAddr(31,2) >= dataStartWord) && (storeAddr(31,2) < dataEndWord)
+        val storeDataIdx = storeAddr(31,2) - dataStartWord
+        val storeInProg = (storeAddr(31,2) >= textStartWord) && (storeAddr(31,2) < (textStartWord + program.length.U))
+        val storeProgIdx = storeAddr(31,2) - textStartWord
+
+        val baseWord = Mux(storeInData && !dataWritten(storeDataIdx), dataInitVec(storeDataIdx),
+                       Mux(storeInProg && !progWritten(storeProgIdx), memory(storeProgIdx),
+                           Cat(mem3(wIdx), mem2(wIdx), mem1(wIdx), mem0(wIdx))))
+        when(storeInData) { dataWritten(storeDataIdx) := true.B }
+        when(storeInProg) { progWritten(storeProgIdx) := true.B }
+
+        switch(funct3) {
+          is("b000".U) { // sb
+            mem0(wIdx) := Mux(storeAddr(1,0) === 0.U, op2(7,0), baseWord(7,0))
+            mem1(wIdx) := Mux(storeAddr(1,0) === 1.U, op2(7,0), baseWord(15,8))
+            mem2(wIdx) := Mux(storeAddr(1,0) === 2.U, op2(7,0), baseWord(23,16))
+            mem3(wIdx) := Mux(storeAddr(1,0) === 3.U, op2(7,0), baseWord(31,24))
+          }
+          is("b001".U) { // sh
+            mem0(wIdx) := Mux(storeAddr(1) === 0.U, op2(7,0), baseWord(7,0))
+            mem1(wIdx) := Mux(storeAddr(1) === 0.U, op2(15,8), baseWord(15,8))
+            mem2(wIdx) := Mux(storeAddr(1) === 1.U, op2(7,0), baseWord(23,16))
+            mem3(wIdx) := Mux(storeAddr(1) === 1.U, op2(15,8), baseWord(31,24))
+          }
+          is("b010".U) { // sw
+            mem0(wIdx) := op2(7,0)
+            mem1(wIdx) := op2(15,8)
+            mem2(wIdx) := op2(23,16)
+            mem3(wIdx) := op2(31,24)
+          }
+        }
+      }
+      is("b1101111".U) { // jal
+        writeBack := true.B
+        result := Cat(pc + 1.U, 0.U(2.W))
+        nextPc := pc + jImmediate(31,2)
+      }
+      is("b1100111".U) { // jalr
+        writeBack := true.B
+        result := Cat(pc + 1.U, 0.U(2.W))
+        nextPc := (op1 + immediate)(31,2)
+      }
     }
-    when(branchTaken) {
-      pc := pc + bImmediate(31,2)
-    }.otherwise {
-      pc := pc + 1.U
-    }
+    pc := nextPc
+
     when(writeBack && rd =/= 0.U) {
       regs(rd) := result
     }
