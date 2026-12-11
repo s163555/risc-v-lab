@@ -1,5 +1,6 @@
 import chisel3._
 import chisel3.util._
+import lib.Bus
 
 /** The RISC-V processor.
   *
@@ -42,7 +43,13 @@ class Cpu(
 
     /** the register file, so that tests can read it. Not connected on the board. */
     val dbgRegs = Output(Vec(32, UInt(32.W)))
+
+    /* peripherals here, LEDs, uart, etc */
+    val bus = Bus.RequestPort()
   })
+
+  // no bus request unless memory asks
+  io.bus.init()
 
   /*--- Pipeline stage 1: FETCH --- */
   // the program, this is your instruction memory
@@ -146,10 +153,15 @@ class Cpu(
       ram
   }
 
+  // memory:
+  // above 0xF000_0000: peripherals that go on io.bus
+  // below: 4 kB data internal to the core
+  val isPeriph = loadAddr(31, 28) === "hF".U
+
   val memWordAddr = loadAddr(31, 2)
   val word0 = readWord(memWordAddr)
   val word1 = readWord(memWordAddr + 1.U)
-  val loadWindow = Cat(word1, word0) >> (loadAddr(1, 0) << 3)
+  val loadWindow = Mux(isPeriph, 0.U(64.W), Cat(word1, word0) >> (loadAddr(1, 0) << 3))
   val loadWord   = loadWindow(31, 0)
   val loadByte   = loadWindow(7, 0)
   val loadHalf   = loadWindow(15, 0)
@@ -158,9 +170,8 @@ class Cpu(
   when(deReg.isEcall) {
     halted := true.B
   }
+
   io.halted := halted
-
-
   when(!io.halted) {
     switch(opcode) {
       is("b0010011".U, "b0110011".U) { // alu operations (r-type and i-type)
@@ -252,18 +263,24 @@ class Cpu(
         val data64  = deReg.rs2Val.pad(64) << (off << 3)
         val new64   = (Cat(old1, old0) & ~mask64) | (data64 & mask64)
 
-        val idx0 = wAddr0(9, 0)
-        mem0(idx0) := new64(7, 0)
-        mem1(idx0) := new64(15, 8)
-        mem2(idx0) := new64(23, 16)
-        mem3(idx0) := new64(31, 24)
 
-        when(crossesWord) {
-          val idx1 = wAddr1(9, 0)
-          mem0(idx1) := new64(39, 32)
-          mem1(idx1) := new64(47, 40)
-          mem2(idx1) := new64(55, 48)
-          mem3(idx1) := new64(63, 56)
+        when(isPeriph) {
+          // send word to peripherals
+          io.bus.writeRequest(loadAddr, deReg.rs2Val)
+        }.otherwise {        
+          val idx0 = wAddr0(9, 0)
+          mem0(idx0) := new64(7, 0)
+          mem1(idx0) := new64(15, 8)
+          mem2(idx0) := new64(23, 16)
+          mem3(idx0) := new64(31, 24)
+
+          when(crossesWord) {
+            val idx1 = wAddr1(9, 0)
+            mem0(idx1) := new64(39, 32)
+            mem1(idx1) := new64(47, 40)
+            mem2(idx1) := new64(55, 48)
+            mem3(idx1) := new64(63, 56)
+          }
         }
       }
 
