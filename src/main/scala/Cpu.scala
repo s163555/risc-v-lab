@@ -17,6 +17,23 @@ class Cpu(
   textStart: Long = 0L
   ) extends Module {
 
+  class DeBundle extends Bundle {
+    val pc = UInt(30.W)
+    val rs1 = UInt(5.W)
+    val rs2 = UInt(5.W)
+    val rd = UInt(5.W)
+    val op1 = UInt(32.W)
+    val op2 = UInt(32.W)
+    val rs2Val = UInt(32.W) // store sb, sh, sw
+    val immediate = UInt(32.W) // load, store, jalr
+    val bImmediate = UInt(32.W)
+    val jImmediate = UInt(32.W)
+    val opcode = UInt(7.W)
+    val funct3 = UInt(3.W)
+    val funct7 = UInt(7.W)
+    val isEcall = Bool()
+  }
+
   val io = IO(new Bundle {
 
     /** true when the program is finished */
@@ -39,27 +56,64 @@ class Cpu(
   /*--- Pipeline stage 2: DECODE --- */
   // the register file
   val regs = RegInit(VecInit(Seq.fill(32)(0.U(32.W))))
-  val opcode = instrReg(6,0)
-  val rd = instrReg(11,7)
-  val funct3 = instrReg(14,12)
-  val rs1 = instrReg(19,15)
-  val rs2 = instrReg(24,20)
-  val funct7 = instrReg(31,25)
-  val immediate = instrReg(31,20).asSInt.pad(32).asUInt
-  val uImmediate = Cat(instrReg(31,12), 0.U(12.W))
-  val bImmediate = Cat(instrReg(31), instrReg(7), instrReg(30,25), instrReg(11,8), 0.U(1.W)).asSInt.pad(32).asUInt
-  val jImmediate = Cat(instrReg(31), instrReg(19,12), instrReg(20), instrReg(30,21), 0.U(1.W)).asSInt.pad(32).asUInt
-  val sImmediate = Cat(instrReg(31,25), instrReg(11,7)).asSInt.pad(32).asUInt
+  val decOpcode = instrReg(6,0)
+  val decRd = instrReg(11,7)
+  val decFunct3 = instrReg(14,12)
+  val decRs1 = instrReg(19,15)
+  val decRs2 = instrReg(24,20)
+  val decFunct7 = instrReg(31,25)
+  val decImmediate = instrReg(31,20).asSInt.pad(32).asUInt
+  val decUImmediate = Cat(instrReg(31,12), 0.U(12.W))
+  val decBImmediate = Cat(instrReg(31), instrReg(7), instrReg(30,25), instrReg(11,8), 0.U(1.W)).asSInt.pad(32).asUInt
+  val decJImmediate = Cat(instrReg(31), instrReg(19,12), instrReg(20), instrReg(30,21), 0.U(1.W)).asSInt.pad(32).asUInt
+  val decSImmediate = Cat(instrReg(31,25), instrReg(11,7)).asSInt.pad(32).asUInt
 
-  val op1 = regs(rs1)
-  val op2 = Mux(opcode === "b0010011".U, immediate, regs(rs2))
-  val shamt = op2(4,0)
+  val decSelectedImm = MuxLookup(decOpcode, decImmediate, Seq(
+    "b0110111".U -> decUImmediate, // lui
+    "b0010111".U -> decUImmediate, // auipc
+    "b0100011".U -> decSImmediate // store
+  ))
 
-  /*--- Pipeline stage 3: EXECUTE --- */
-  val loadAddr = op1 + immediate
-  val storeAddr = op1 + sImmediate
+  // nop used on reset and when flushing pc
+  val deNop = 0.U.asTypeOf(new DeBundle)
+  deNop.opcode := "b0010011".U // addi x0, x0, 0
+  val deReg = RegInit(deNop)
   val result = WireDefault(0.U(32.W))
   val writeBack = WireDefault(false.B)
+  // Forward from Stage 3 (Writeback) if Stage 3 is writing to decRs1 or decRs2 right now
+  val fwdOp1 = Mux(writeBack && (deReg.rd =/= 0.U) && (deReg.rd === decRs1), result, regs(decRs1))
+  val fwdOp2 = Mux(writeBack && (deReg.rd =/= 0.U) && (deReg.rd === decRs2), result, regs(decRs2))
+
+  val deNext = Wire(new DeBundle)
+  deNext.pc := pcReg
+  deNext.rs1 := decRs1
+  deNext.rs2 := decRs2
+  deNext.rd := decRd
+  deNext.op1 := fwdOp1
+  deNext.op2 := Mux(decOpcode === "b0010011".U || decOpcode === "b0110111".U || decOpcode === "b0010111".U, decSelectedImm, fwdOp2)
+  deNext.rs2Val := fwdOp2
+  deNext.immediate := decSelectedImm
+  deNext.bImmediate := decBImmediate
+  deNext.jImmediate := decJImmediate
+  deNext.opcode := decOpcode
+  deNext.funct3 := decFunct3
+  deNext.funct7 := decFunct7
+  deNext.isEcall := (instrReg === "h73".U)
+  deReg := Mux(flush || io.halted, deNop, deNext)
+
+  /*--- Pipeline stage 3: EXECUTE --- */
+  val op1 = deReg.op1
+  val op2 = deReg.op2
+  val shamt = op2(4,0)
+  val opcode = deReg.opcode
+  val rd = deReg.rd
+  val funct3 = deReg.funct3
+  val funct7 = deReg.funct7
+  val immediate = deReg.immediate
+  val bImmediate = deReg.bImmediate
+  val jImmediate = deReg.jImmediate
+  val loadAddr = op1 + immediate
+  val storeAddr = op1 + immediate
 
   /*--- Pipeline stage 4: MEMORY --- */
   val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
@@ -93,7 +147,7 @@ class Cpu(
   ))
   val loadHalf = Mux(loadAddr(1) === 0.U, loadWord(15,0), loadWord(31,16))
   val halted = RegInit(false.B)
-  when(instrReg === "h73".U) {
+  when(deReg.isEcall) {
     halted := true.B
   }
   io.halted := halted
@@ -140,21 +194,21 @@ class Cpu(
       }
       is("b0110111".U) { // load upper immediate
         writeBack := true.B
-        result := uImmediate
+        result := immediate
       }
       is("b1100011".U) { // branch instructions
         switch(funct3) {
-          is("b000".U) { when(op1 === op2) { nextPc := pcReg + bImmediate(31,2); flush := true.B } } // beq
-          is("b001".U) { when(op1 =/= op2) { nextPc := pcReg + bImmediate(31,2); flush := true.B } } // bne
-          is("b100".U) { when(op1.asSInt < op2.asSInt) { nextPc := pcReg + bImmediate(31,2); flush := true.B } } // blt
-          is("b101".U) { when(op1.asSInt >= op2.asSInt) { nextPc := pcReg + bImmediate(31,2); flush := true.B } } // bge
-          is("b110".U) { when( op1 < op2) { nextPc := pcReg + bImmediate(31,2); flush := true.B } } // bltu
-          is("b111".U) { when(op1 >= op2) { nextPc := pcReg + bImmediate(31,2); flush := true.B } } // bgeu
+          is("b000".U) { when(op1 === op2) { nextPc := deReg.pc + bImmediate(31,2); flush := true.B } } // beq
+          is("b001".U) { when(op1 =/= op2) { nextPc := deReg.pc + bImmediate(31,2); flush := true.B } } // bne
+          is("b100".U) { when(op1.asSInt < op2.asSInt) { nextPc := deReg.pc + bImmediate(31,2); flush := true.B } } // blt
+          is("b101".U) { when(op1.asSInt >= op2.asSInt) { nextPc := deReg.pc + bImmediate(31,2); flush := true.B } } // bge
+          is("b110".U) { when( op1 < op2) { nextPc := deReg.pc + bImmediate(31,2); flush := true.B } } // bltu
+          is("b111".U) { when(op1 >= op2) { nextPc := deReg.pc + bImmediate(31,2); flush := true.B } } // bgeu
         }
       }
       is("b0010111".U) { // auipc
         writeBack := true.B
-        result := Cat(pcReg, 0.U(2.W)) + uImmediate // add upper immediate to pc
+        result := Cat(deReg.pc, 0.U(2.W)) + immediate // add upper immediate to pc
       }
       is("b0000011".U) { // load
         writeBack := true.B
@@ -181,34 +235,34 @@ class Cpu(
 
         switch(funct3) {
           is("b000".U) { // sb
-            mem0(wIdx) := Mux(storeAddr(1,0) === 0.U, op2(7,0), baseWord(7,0))
-            mem1(wIdx) := Mux(storeAddr(1,0) === 1.U, op2(7,0), baseWord(15,8))
-            mem2(wIdx) := Mux(storeAddr(1,0) === 2.U, op2(7,0), baseWord(23,16))
-            mem3(wIdx) := Mux(storeAddr(1,0) === 3.U, op2(7,0), baseWord(31,24))
+            mem0(wIdx) := Mux(storeAddr(1,0) === 0.U, deReg.rs2Val(7,0), baseWord(7,0))
+            mem1(wIdx) := Mux(storeAddr(1,0) === 1.U, deReg.rs2Val(7,0), baseWord(15,8))
+            mem2(wIdx) := Mux(storeAddr(1,0) === 2.U, deReg.rs2Val(7,0), baseWord(23,16))
+            mem3(wIdx) := Mux(storeAddr(1,0) === 3.U, deReg.rs2Val(7,0), baseWord(31,24))
           }
           is("b001".U) { // sh
-            mem0(wIdx) := Mux(storeAddr(1) === 0.U, op2(7,0), baseWord(7,0))
-            mem1(wIdx) := Mux(storeAddr(1) === 0.U, op2(15,8), baseWord(15,8))
-            mem2(wIdx) := Mux(storeAddr(1) === 1.U, op2(7,0), baseWord(23,16))
-            mem3(wIdx) := Mux(storeAddr(1) === 1.U, op2(15,8), baseWord(31,24))
+            mem0(wIdx) := Mux(storeAddr(1) === 0.U, deReg.rs2Val(7,0), baseWord(7,0))
+            mem1(wIdx) := Mux(storeAddr(1) === 0.U, deReg.rs2Val(15,8), baseWord(15,8))
+            mem2(wIdx) := Mux(storeAddr(1) === 1.U, deReg.rs2Val(7,0), baseWord(23,16))
+            mem3(wIdx) := Mux(storeAddr(1) === 1.U, deReg.rs2Val(15,8), baseWord(31,24))
           }
           is("b010".U) { // sw
-            mem0(wIdx) := op2(7,0)
-            mem1(wIdx) := op2(15,8)
-            mem2(wIdx) := op2(23,16)
-            mem3(wIdx) := op2(31,24)
+            mem0(wIdx) := deReg.rs2Val(7,0)
+            mem1(wIdx) := deReg.rs2Val(15,8)
+            mem2(wIdx) := deReg.rs2Val(23,16)
+            mem3(wIdx) := deReg.rs2Val(31,24)
           }
         }
       }
       is("b1101111".U) { // jal
         writeBack := true.B
-        result := Cat(pcReg + 1.U, 0.U(2.W))
-        nextPc := pcReg + jImmediate(31,2)
+        result := Cat(deReg.pc + 1.U, 0.U(2.W))
+        nextPc := deReg.pc + jImmediate(31,2)
         flush := true.B
       }
       is("b1100111".U) { // jalr
         writeBack := true.B
-        result := Cat(pcReg + 1.U, 0.U(2.W))
+        result := Cat(deReg.pc + 1.U, 0.U(2.W))
         nextPc := (op1 + immediate)(31,2)
         flush := true.B
       }
