@@ -133,7 +133,7 @@ class Cpu(
 
   // Helper: reads 32-bit word from ram, falling back to initialized data rom
   def readWord(wordAddr: UInt): UInt = {
-    val idx    = wordAddr(11, 0)
+    val idx    = wordAddr(9, 0)
     val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
     val dIdx   = wordAddr - dataStartWord
     val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
@@ -144,9 +144,6 @@ class Cpu(
       Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
     else
       ram
-
-    Mux(inData && !dataWritten(dIdx), dataInitVec(dIdx),
-    Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
   }
 
   val memWordAddr = loadAddr(31, 2)
@@ -232,12 +229,12 @@ class Cpu(
         }
       }
       is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)
-        val wAddr0 = memWordAddr(31, 2)
-        val wAddr1 = memWordAddr(31, 2) + 1.U
-        val off    = memWordAddr(1, 0)
+        val wAddr0 = memWordAddr
+        val wAddr1 = memWordAddr + 1.U
+        val off    = loadAddr(1,0)
 
-        val old0 = readWord(wAddr0)
-        val old1 = readWord(wAddr1)
+        val old0 = word0
+        val old1 = word1
 
         val crossesWord = (funct3 === "b001".U && off === 3.U) || (funct3 === "b010".U && off =/= 0.U)
 
@@ -255,14 +252,14 @@ class Cpu(
         val data64  = deReg.rs2Val.pad(64) << (off << 3)
         val new64   = (Cat(old1, old0) & ~mask64) | (data64 & mask64)
 
-        val idx0 = wAddr0(11, 0)
+        val idx0 = wAddr0(9, 0)
         mem0(idx0) := new64(7, 0)
         mem1(idx0) := new64(15, 8)
         mem2(idx0) := new64(23, 16)
         mem3(idx0) := new64(31, 24)
 
         when(crossesWord) {
-          val idx1 = wAddr1(11, 0)
+          val idx1 = wAddr1(9, 0)
           mem0(idx1) := new64(39, 32)
           mem1(idx1) := new64(47, 40)
           mem2(idx1) := new64(55, 48)
