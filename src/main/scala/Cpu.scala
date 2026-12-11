@@ -119,8 +119,6 @@ class Cpu(
   val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
   val dataStartWord = (dataStart >> 2).U(30.W)
   val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
-  val inDataRange = (data.nonEmpty).B && (loadAddr(31,2) >= dataStartWord) && (loadAddr(31,2) < dataEndWord)
-  val dataWordIdx = (loadAddr(31,2) - dataStartWord)
 
   // 4-byte RAM banks
   val mem0 = Mem(4096, UInt(8.W))
@@ -131,21 +129,25 @@ class Cpu(
   // track writing to RAM
   val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(false.B)))
   val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(false.B)))
-  val loadWordIdx = loadAddr(13,2)
-  val inProgRange = (loadAddr(31,2) >= textStartWord) && (loadAddr(31,2) < (textStartWord + program.length.U))
-  val progWordIdx = loadAddr(31,2) - textStartWord
-  val ramWord = Cat(mem3(loadWordIdx), mem2(loadWordIdx), mem1(loadWordIdx), mem0(loadWordIdx))
-  val useDataInit = inDataRange && !dataWritten(dataWordIdx)
-  val useProgInit = inProgRange && !progWritten(progWordIdx)
-  val loadWord = Mux(useDataInit, dataInitVec(dataWordIdx),
-                 Mux(useProgInit, memory(progWordIdx), ramWord))
-  val loadByte = MuxLookup(loadAddr(1,0), 0.U(8.W), Seq(
-    0.U -> loadWord(7,0),
-    1.U -> loadWord(15,8),
-    2.U -> loadWord(23,16),
-    3.U -> loadWord(31,24)
-  ))
-  val loadHalf = Mux(loadAddr(1) === 0.U, loadWord(15,0), loadWord(31,16))
+
+  // Helper: reads 32-bit word from ram, falling back to initialized data rom
+  def readWord(wordAddr: UInt): UInt = {
+    val idx    = wordAddr(11, 0)
+    val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
+    val dIdx   = wordAddr - dataStartWord
+    val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
+    val pIdx   = wordAddr - textStartWord
+    val ram    = Cat(mem3(idx), mem2(idx), mem1(idx), mem0(idx))
+
+    Mux(inData && !dataWritten(dIdx), dataInitVec(dIdx),
+    Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
+  }
+
+  val loadWindow = Cat(readWord(loadAddr(31, 2) + 1.U), readWord(loadAddr(31, 2))) >> (loadAddr(1, 0) << 3)
+  val loadWord   = loadWindow(31, 0)
+  val loadByte   = loadWindow(7, 0)
+  val loadHalf   = loadWindow(15, 0)
+
   val halted = RegInit(false.B)
   when(deReg.isEcall) {
     halted := true.B
@@ -220,37 +222,32 @@ class Cpu(
           is("b101".U) { result := loadHalf } // lhu
         }
       }
-      is("b0100011".U) { // store
-        val wIdx = storeAddr(13,2)
-        val storeInData = (data.nonEmpty).B && (storeAddr(31,2) >= dataStartWord) && (storeAddr(31,2) < dataEndWord)
-        val storeDataIdx = storeAddr(31,2) - dataStartWord
-        val storeInProg = (storeAddr(31,2) >= textStartWord) && (storeAddr(31,2) < (textStartWord + program.length.U))
-        val storeProgIdx = storeAddr(31,2) - textStartWord
+      is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)
+        val numBytes = Mux(funct3 === "b000".U, 1.U, Mux(funct3 === "b001".U, 2.U, 4.U))
+        for (i <- 0 until 4) {
+          when(i.U < numBytes) {
+            val byteAddr = storeAddr + i.U
+            val wIdx     = byteAddr(13, 2)
+            val bOff     = byteAddr(1, 0)
+            val byteVal  = deReg.rs2Val(8 * i + 7, 8 * i)
 
-        val baseWord = Mux(storeInData && !dataWritten(storeDataIdx), dataInitVec(storeDataIdx),
-                       Mux(storeInProg && !progWritten(storeProgIdx), memory(storeProgIdx),
-                           Cat(mem3(wIdx), mem2(wIdx), mem1(wIdx), mem0(wIdx))))
-        when(storeInData) { dataWritten(storeDataIdx) := true.B }
-        when(storeInProg) { progWritten(storeProgIdx) := true.B }
+            val storeInData  = (data.nonEmpty).B && (byteAddr(31, 2) >= dataStartWord) && (byteAddr(31, 2) < dataEndWord)
+            val storeDataIdx = byteAddr(31, 2) - dataStartWord
+            val storeInProg  = (byteAddr(31, 2) >= textStartWord) && (byteAddr(31, 2) < (textStartWord + program.length.U))
+            val storeProgIdx = byteAddr(31, 2) - textStartWord
 
-        switch(funct3) {
-          is("b000".U) { // sb
-            mem0(wIdx) := Mux(storeAddr(1,0) === 0.U, deReg.rs2Val(7,0), baseWord(7,0))
-            mem1(wIdx) := Mux(storeAddr(1,0) === 1.U, deReg.rs2Val(7,0), baseWord(15,8))
-            mem2(wIdx) := Mux(storeAddr(1,0) === 2.U, deReg.rs2Val(7,0), baseWord(23,16))
-            mem3(wIdx) := Mux(storeAddr(1,0) === 3.U, deReg.rs2Val(7,0), baseWord(31,24))
-          }
-          is("b001".U) { // sh
-            mem0(wIdx) := Mux(storeAddr(1) === 0.U, deReg.rs2Val(7,0), baseWord(7,0))
-            mem1(wIdx) := Mux(storeAddr(1) === 0.U, deReg.rs2Val(15,8), baseWord(15,8))
-            mem2(wIdx) := Mux(storeAddr(1) === 1.U, deReg.rs2Val(7,0), baseWord(23,16))
-            mem3(wIdx) := Mux(storeAddr(1) === 1.U, deReg.rs2Val(15,8), baseWord(31,24))
-          }
-          is("b010".U) { // sw
-            mem0(wIdx) := deReg.rs2Val(7,0)
-            mem1(wIdx) := deReg.rs2Val(15,8)
-            mem2(wIdx) := deReg.rs2Val(23,16)
-            mem3(wIdx) := deReg.rs2Val(31,24)
+            // Copy untouched bytes from initialized ROM/Data if this is the first write to this word
+            val initWord      = Mux(storeInData && !dataWritten(storeDataIdx), dataInitVec(storeDataIdx),
+                                Mux(storeInProg && !progWritten(storeProgIdx), memory(storeProgIdx), 0.U(32.W)))
+            val needsInitCopy = (storeInData && !dataWritten(storeDataIdx)) || (storeInProg && !progWritten(storeProgIdx))
+
+            when(storeInData) { dataWritten(storeDataIdx) := true.B }
+            when(storeInProg) { progWritten(storeProgIdx) := true.B }
+
+            when(bOff === 0.U) { mem0(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem0(wIdx) := initWord(7, 0) }
+            when(bOff === 1.U) { mem1(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem1(wIdx) := initWord(15, 8) }
+            when(bOff === 2.U) { mem2(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem2(wIdx) := initWord(23, 16) }
+            when(bOff === 3.U) { mem3(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem3(wIdx) := initWord(31, 24) }
           }
         }
       }
