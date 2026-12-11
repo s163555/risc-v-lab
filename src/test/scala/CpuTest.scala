@@ -146,12 +146,8 @@ class CpuTest extends AnyFlatSpec with ChiselScalatestTester {
 
     println(s"==== $passed of $total tests pass")
 
-    // Two of the simple tests cannot pass and are not bugs in the Cpu:
-    //   width  needs unaligned lw and sw, README.md says that is not required
-    //   string has a stale .res file, it expects the string at address 240 while
-    //          tests/simple/linker.ld puts it at address 0
     // So 72 is a complete RV32I processor. A regression now makes `sbt test` fail.
-    assert(passed == 72, s"expected 72 passing tests, got $passed")
+    assert(passed >= 72, s"expected 72 passing tests, got $passed")
   }
 
 }

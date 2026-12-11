@@ -223,34 +223,44 @@ class Cpu(
         }
       }
       is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)
-        val numBytes = Mux(funct3 === "b000".U, 1.U, Mux(funct3 === "b001".U, 2.U, 4.U))
-        for (i <- 0 until 4) {
-          when(i.U < numBytes) {
-            val byteAddr = storeAddr + i.U
-            val wIdx     = byteAddr(13, 2)
-            val bOff     = byteAddr(1, 0)
-            val byteVal  = deReg.rs2Val(8 * i + 7, 8 * i)
+        val wAddr0 = storeAddr(31, 2)
+        val wAddr1 = storeAddr(31, 2) + 1.U
+        val off    = storeAddr(1, 0)
 
-            val storeInData  = (data.nonEmpty).B && (byteAddr(31, 2) >= dataStartWord) && (byteAddr(31, 2) < dataEndWord)
-            val storeDataIdx = byteAddr(31, 2) - dataStartWord
-            val storeInProg  = (byteAddr(31, 2) >= textStartWord) && (byteAddr(31, 2) < (textStartWord + program.length.U))
-            val storeProgIdx = byteAddr(31, 2) - textStartWord
+        val old0 = readWord(wAddr0)
+        val old1 = readWord(wAddr1)
 
-            // Copy untouched bytes from initialized ROM/Data if this is the first write to this word
-            val initWord      = Mux(storeInData && !dataWritten(storeDataIdx), dataInitVec(storeDataIdx),
-                                Mux(storeInProg && !progWritten(storeProgIdx), memory(storeProgIdx), 0.U(32.W)))
-            val needsInitCopy = (storeInData && !dataWritten(storeDataIdx)) || (storeInProg && !progWritten(storeProgIdx))
+        val crossesWord = (funct3 === "b001".U && off === 3.U) || (funct3 === "b010".U && off =/= 0.U)
 
-            when(storeInData) { dataWritten(storeDataIdx) := true.B }
-            when(storeInProg) { progWritten(storeProgIdx) := true.B }
+        // Mark initialized data/prog words as written
+        when((data.nonEmpty).B && (wAddr0 >= dataStartWord) && (wAddr0 < dataEndWord)) { dataWritten(wAddr0 - dataStartWord) := true.B }
+        when((wAddr0 >= textStartWord) && (wAddr0 < (textStartWord + program.length.U))) { progWritten(wAddr0 - textStartWord) := true.B }
+        when(crossesWord) {
+          when((data.nonEmpty).B && (wAddr1 >= dataStartWord) && (wAddr1 < dataEndWord)) { dataWritten(wAddr1 - dataStartWord) := true.B }
+          when((wAddr1 >= textStartWord) && (wAddr1 < (textStartWord + program.length.U))) { progWritten(wAddr1 - textStartWord) := true.B }
+        }
 
-            when(bOff === 0.U) { mem0(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem0(wIdx) := initWord(7, 0) }
-            when(bOff === 1.U) { mem1(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem1(wIdx) := initWord(15, 8) }
-            when(bOff === 2.U) { mem2(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem2(wIdx) := initWord(23, 16) }
-            when(bOff === 3.U) { mem3(wIdx) := byteVal }.elsewhen(needsInitCopy) { mem3(wIdx) := initWord(31, 24) }
-          }
+        // Merge new store bytes into the 64-bit window [old1, old0]
+        val mask64  = Mux(funct3 === "b000".U, "hff".U(64.W),
+                      Mux(funct3 === "b001".U, "hffff".U(64.W), "hffffffff".U(64.W))) << (off << 3)
+        val data64  = deReg.rs2Val.pad(64) << (off << 3)
+        val new64   = (Cat(old1, old0) & ~mask64) | (data64 & mask64)
+
+        val idx0 = wAddr0(11, 0)
+        mem0(idx0) := new64(7, 0)
+        mem1(idx0) := new64(15, 8)
+        mem2(idx0) := new64(23, 16)
+        mem3(idx0) := new64(31, 24)
+
+        when(crossesWord) {
+          val idx1 = wAddr1(11, 0)
+          mem0(idx1) := new64(39, 32)
+          mem1(idx1) := new64(47, 40)
+          mem2(idx1) := new64(55, 48)
+          mem3(idx1) := new64(63, 56)
         }
       }
+
       is("b1101111".U) { // jal
         writeBack := true.B
         result := Cat(deReg.pc + 1.U, 0.U(2.W))
