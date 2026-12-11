@@ -14,7 +14,8 @@ class Cpu(
   program: Seq[Long],
   data: Seq[Long] = Seq.empty,
   dataStart: Long = 0L,
-  textStart: Long = 0L
+  textStart: Long = 0L,
+  preload: Boolean = true
   ) extends Module {
 
   class DeBundle extends Bundle {
@@ -113,7 +114,7 @@ class Cpu(
   val bImmediate = deReg.bImmediate
   val jImmediate = deReg.jImmediate
   val loadAddr = op1 + immediate
-  val storeAddr = op1 + immediate
+
 
   /*--- Pipeline stage 4: MEMORY --- */
   val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
@@ -121,10 +122,10 @@ class Cpu(
   val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
 
   // 4-byte RAM banks
-  val mem0 = Mem(4096, UInt(8.W))
-  val mem1 = Mem(4096, UInt(8.W))
-  val mem2 = Mem(4096, UInt(8.W))
-  val mem3 = Mem(4096, UInt(8.W))
+  val mem0 = Mem(1024, UInt(8.W))
+  val mem1 = Mem(1024, UInt(8.W))
+  val mem2 = Mem(1024, UInt(8.W))
+  val mem3 = Mem(1024, UInt(8.W))
 
   // track writing to RAM
   val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(false.B)))
@@ -137,13 +138,21 @@ class Cpu(
     val dIdx   = wordAddr - dataStartWord
     val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
     val pIdx   = wordAddr - textStartWord
-    val ram    = Cat(mem3(idx), mem2(idx), mem1(idx), mem0(idx))
+    val ram = Cat(mem3(idx), mem2(idx), mem1(idx), mem0(idx))
+    if (preload)
+      Mux(inData && !dataWritten(dIdx), dataInitVec(dIdx),
+      Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
+    else
+      ram
 
     Mux(inData && !dataWritten(dIdx), dataInitVec(dIdx),
     Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
   }
 
-  val loadWindow = Cat(readWord(loadAddr(31, 2) + 1.U), readWord(loadAddr(31, 2))) >> (loadAddr(1, 0) << 3)
+  val memWordAddr = loadAddr(31, 2)
+  val word0 = readWord(memWordAddr)
+  val word1 = readWord(memWordAddr + 1.U)
+  val loadWindow = Cat(word1, word0) >> (loadAddr(1, 0) << 3)
   val loadWord   = loadWindow(31, 0)
   val loadByte   = loadWindow(7, 0)
   val loadHalf   = loadWindow(15, 0)
@@ -223,9 +232,9 @@ class Cpu(
         }
       }
       is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)
-        val wAddr0 = storeAddr(31, 2)
-        val wAddr1 = storeAddr(31, 2) + 1.U
-        val off    = storeAddr(1, 0)
+        val wAddr0 = memWordAddr(31, 2)
+        val wAddr1 = memWordAddr(31, 2) + 1.U
+        val off    = memWordAddr(1, 0)
 
         val old0 = readWord(wAddr0)
         val old1 = readWord(wAddr1)

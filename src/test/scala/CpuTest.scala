@@ -149,5 +149,4 @@ class CpuTest extends AnyFlatSpec with ChiselScalatestTester {
     // So 72 is a complete RV32I processor. A regression now makes `sbt test` fail.
     assert(passed >= 72, s"expected 72 passing tests, got $passed")
   }
-
 }
