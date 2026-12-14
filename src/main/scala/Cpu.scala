@@ -122,49 +122,44 @@ class Cpu(
   val jImmediate = deReg.jImmediate
   val loadAddr = op1 + immediate
 
+/*--- Pipeline stage 4: MEMORY --- */
+val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
+val dataStartWord = (dataStart >> 2).U(30.W)
+val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
 
-  /*--- Pipeline stage 4: MEMORY --- */
-  val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
-  val dataStartWord = (dataStart >> 2).U(30.W)
-  val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
+// 4-byte memory with per-byte write enable
+val dataMem = Mem(1024, Vec(4, UInt(8.W)))
 
-  // 4-byte RAM banks
-  val mem0 = Mem(1024, UInt(8.W))
-  val mem1 = Mem(1024, UInt(8.W))
-  val mem2 = Mem(1024, UInt(8.W))
-  val mem3 = Mem(1024, UInt(8.W))
+// Track writing to RAM (only needed when preload = true in simulation)
+val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(false.B)))
+val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(false.B)))
 
-  // track writing to RAM
-  val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(false.B)))
-  val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(false.B)))
+// Helper: reads one aligned 32-bit word from RAM, falling back to preloaded ELF data in tests
+def readWord(wordAddr: UInt): UInt = {
+  val idx    = wordAddr(9, 0)
+  val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
+  val dIdx   = wordAddr - dataStartWord
+  val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
+  val pIdx   = wordAddr - textStartWord
+  val ram    = dataMem.read(idx).asUInt
+  if (preload)
+    Mux(inData && !dataWritten(dIdx), dataInitVec(dIdx),
+    Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
+  else
+    ram
+}
 
-  // Helper: reads 32-bit word from ram, falling back to initialized data rom
-  def readWord(wordAddr: UInt): UInt = {
-    val idx    = wordAddr(9, 0)
-    val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
-    val dIdx   = wordAddr - dataStartWord
-    val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
-    val pIdx   = wordAddr - textStartWord
-    val ram = Cat(mem3(idx), mem2(idx), mem1(idx), mem0(idx))
-    if (preload)
-      Mux(inData && !dataWritten(dIdx), dataInitVec(dIdx),
-      Mux(inProg && !progWritten(pIdx), memory(pIdx), ram))
-    else
-      ram
-  }
+// Above 0xF000_0000: peripherals on io.bus; below: 4 kB internal RAM
+val isPeriph    = loadAddr(31, 28) === "hF".U
+val memWordAddr = loadAddr(31, 2)
+val byteOffset  = loadAddr(1, 0)
 
-  // memory:
-  // above 0xF000_0000: peripherals that go on io.bus
-  // below: 4 kB data internal to the core
-  val isPeriph = loadAddr(31, 28) === "hF".U
+val rawWord    = Mux(isPeriph, 0.U(32.W), readWord(memWordAddr))
+val loadWindow = rawWord >> (byteOffset << 3)
+val loadWord   = loadWindow(31, 0)
+val loadByte   = loadWindow(7, 0)
+val loadHalf   = loadWindow(15, 0)
 
-  val memWordAddr = loadAddr(31, 2)
-  val word0 = readWord(memWordAddr)
-  val word1 = readWord(memWordAddr + 1.U)
-  val loadWindow = Mux(isPeriph, 0.U(64.W), Cat(word1, word0) >> (loadAddr(1, 0) << 3))
-  val loadWord   = loadWindow(31, 0)
-  val loadByte   = loadWindow(7, 0)
-  val loadHalf   = loadWindow(15, 0)
 
   val halted = RegInit(false.B)
   when(deReg.isEcall) {
@@ -240,50 +235,36 @@ class Cpu(
         }
       }
       is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)
-        val wAddr0 = memWordAddr
-        val wAddr1 = memWordAddr + 1.U
-        val off    = loadAddr(1,0)
-
-        val old0 = word0
-        val old1 = word1
-
-        val crossesWord = (funct3 === "b001".U && off === 3.U) || (funct3 === "b010".U && off =/= 0.U)
-
-        // Mark initialized data/prog words as written
-        when((data.nonEmpty).B && (wAddr0 >= dataStartWord) && (wAddr0 < dataEndWord)) { dataWritten(wAddr0 - dataStartWord) := true.B }
-        when((wAddr0 >= textStartWord) && (wAddr0 < (textStartWord + program.length.U))) { progWritten(wAddr0 - textStartWord) := true.B }
-        when(crossesWord) {
-          when((data.nonEmpty).B && (wAddr1 >= dataStartWord) && (wAddr1 < dataEndWord)) { dataWritten(wAddr1 - dataStartWord) := true.B }
-          when((wAddr1 >= textStartWord) && (wAddr1 < (textStartWord + program.length.U))) { progWritten(wAddr1 - textStartWord) := true.B }
-        }
-
-        // Merge new store bytes into the 64-bit window [old1, old0]
-        val mask64  = Mux(funct3 === "b000".U, "hff".U(64.W),
-                      Mux(funct3 === "b001".U, "hffff".U(64.W), "hffffffff".U(64.W))) << (off << 3)
-        val data64  = deReg.rs2Val.pad(64) << (off << 3)
-        val new64   = (Cat(old1, old0) & ~mask64) | (data64 & mask64)
-
+        val off = loadAddr(1, 0)
 
         when(isPeriph) {
-          // send word to peripherals
           io.bus.writeRequest(loadAddr, deReg.rs2Val)
-        }.otherwise {        
-          val idx0 = wAddr0(9, 0)
-          mem0(idx0) := new64(7, 0)
-          mem1(idx0) := new64(15, 8)
-          mem2(idx0) := new64(23, 16)
-          mem3(idx0) := new64(31, 24)
+        }.otherwise {
+          val shiftedData = (deReg.rs2Val << (off << 3))(31, 0)
+          val baseMask    = Mux(funct3 === "b000".U, "b0001".U(4.W),
+                            Mux(funct3 === "b001".U, "b0011".U(4.W), "b1111".U(4.W)))
+          val byteMask    = (baseMask << off)(3, 0)
 
-          when(crossesWord) {
-            val idx1 = wAddr1(9, 0)
-            mem0(idx1) := new64(39, 32)
-            mem1(idx1) := new64(47, 40)
-            mem2(idx1) := new64(55, 48)
-            mem3(idx1) := new64(63, 56)
+          if (preload) {
+            when((data.nonEmpty).B && (memWordAddr >= dataStartWord) && (memWordAddr < dataEndWord)) {
+              dataWritten(memWordAddr - dataStartWord) := true.B
+            }
+            when((memWordAddr >= textStartWord) && (memWordAddr < (textStartWord + program.length.U))) {
+              progWritten(memWordAddr - textStartWord) := true.B
+            }
+
+            // In simulation (preload = true), merge untouched bytes from rawWord so preloaded ELF bytes aren't lost
+            val fullMask = Cat(Fill(8, byteMask(3)), Fill(8, byteMask(2)), Fill(8, byteMask(1)), Fill(8, byteMask(0)))
+            val merged   = (rawWord & ~fullMask) | (shiftedData & fullMask)
+            val writeVec = VecInit((0 until 4).map(i => merged(8 * i + 7, 8 * i)))
+            dataMem.write(memWordAddr(9, 0), writeVec, Seq(true.B, true.B, true.B, true.B))
+          } else {
+            // On FPGA (preload = false), pure byte-masked write infers fast RAM64M LUTRAM
+            val writeVec = VecInit((0 until 4).map(i => shiftedData(8 * i + 7, 8 * i)))
+            dataMem.write(memWordAddr(9, 0), writeVec, byteMask.asBools)
           }
         }
       }
-
       is("b1101111".U) { // jal
         writeBack := true.B
         result := Cat(deReg.pc + 1.U, 0.U(2.W))
