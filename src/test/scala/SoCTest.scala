@@ -44,27 +44,59 @@ class SoCTest extends AnyFlatSpec with ChiselScalatestTester {
     }
   }
   it should "send the characters of hello over the UART" in {
-test(new SoC(words("hellofast"), baud = 115200)) { dut =>
+    test(new SoC(words("hellofast"), baud = 115200)) { dut =>
+      dut.clock.setTimeout(0)
+      dut.io.uartRx.poke(true.B)
+
+      // an idle line is high
+      dut.io.uartTx.expect(true.B)
+
+      // the first sw puts a character into the transmit buffer, watch for the start bit
+      var cycles = 0
+      while (dut.io.uartTx.peek().litToBoolean && cycles < 5000) {
+        dut.clock.step()
+        cycles += 1
+      }
+      assert(!dut.io.uartTx.peek().litToBoolean, "the UART never started a character")
+      println("first UART start bit after " + cycles + " cycles")
+
+      // hello only writes to 0xF0002000, so the LEDs must stay dark
+      dut.io.led.expect(0.U)
+    }
+  }
+  it should "print the full hello string over the UART" in {
+  // 96 kHz / 9600 baud = 10 cycles per bit (fast simulation, exact integer ratio)
+  test(new SoC(words("hello"), freq = 96000, baud = 9600)) { dut =>
     dut.clock.setTimeout(0)
     dut.io.uartRx.poke(true.B)
 
-    // an idle line is high
-    dut.io.uartTx.expect(true.B)
+    val bitCycles = 10
+    val received = new StringBuilder
+    var idleCycles = 0
 
-    // the first sw puts a character into the transmit buffer, watch for the start bit
-    var cycles = 0
-    while (dut.io.uartTx.peek().litToBoolean && cycles < 5000) {
-      dut.clock.step()
-      cycles += 1
+    // Keep listening until the line stays idle for 200 cycles after transmission
+    while (idleCycles < 200 && received.length < 100) {
+      if (!dut.io.uartTx.peek().litToBoolean) {
+        // Start bit detected: advance 1.5 bit periods to sample the center of bit 0 (LSB)
+        dut.clock.step(bitCycles + bitCycles / 2)
+        var ch = 0
+        for (i <- 0 until 8) {
+          if (dut.io.uartTx.peek().litToBoolean) {
+            ch |= (1 << i)
+          }
+          dut.clock.step(bitCycles)
+        }
+        received += ch.toChar
+        idleCycles = 0
+      } else {
+        dut.clock.step()
+        idleCycles += 1
+      }
     }
-    assert(!dut.io.uartTx.peek().litToBoolean, "the UART never started a character")
-    println("first UART start bit after " + cycles + " cycles")
 
-    // hello only writes to 0xF0002000, so the LEDs must stay dark
-    dut.io.led.expect(0.U)
+    println(s"UART received: '${received.toString}'")
+    assert(received.toString == "This is a longer message, and hopefully you receive it.\r\n")
   }
 }
-
-
 
 }

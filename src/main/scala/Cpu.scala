@@ -133,22 +133,22 @@ val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(VecInit(Seq.fill(
 val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(VecInit(Seq.fill(4)(false.B)))))
 
 // Helper: reads 1 byte from bank b, falling back to preloaded ELF data with preload=true
-  def readBankByte(b: Int, wordAddr: UInt): UInt = {
-    val idx    = wordAddr(9, 0)
-    val ramVal = banks(b).read(idx)
-    val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
-    val pIdx   = wordAddr - textStartWord
-    val progByte = memory(pIdx)(8 * b + 7, 8 * b)
+def readBankByte(b: Int, wordAddr: UInt): UInt = {
+  val idx = wordAddr(9, 0)
+  val ramVal = banks(b).read(idx)
+  val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
+  val pIdx = wordAddr - textStartWord
+  val progByte = memory(pIdx)(8 * b + 7, 8 * b)
 
-    if (preload) {
-      val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
-      val dIdx   = wordAddr - dataStartWord
-      Mux(inData && !dataWritten(dIdx)(b), dataInitVec(dIdx)(8 * b + 7, 8 * b),
-      Mux(inProg && !progWritten(pIdx)(b), progByte, ramVal))
-    } else {
-      Mux(inProg, progByte, ramVal)
-    }
+  if (preload) {
+    val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
+    val dIdx   = wordAddr - dataStartWord
+    Mux(inData && !dataWritten(dIdx)(b), dataInitVec(dIdx)(8 * b + 7, 8 * b),
+    Mux(inProg && !progWritten(pIdx)(b), progByte, ramVal))
+  } else {
+    Mux(inProg, progByte, ramVal)
   }
+}
 
 // Above 0xF000_0000: peripherals on io.bus; below: 4 kB internal RAM
 val isPeriph    = loadAddr(31, 28) === "hF".U

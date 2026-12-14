@@ -24,16 +24,19 @@ clean:
 # Assemble demo programs
 build/%.out: demo/%.s
 	@mkdir -p build
-	$(CC)-as -march=rv32i -mabi=ilp32 -o $@ $<
+	$(CC)-as -march=rv32i -mabi=ilp32 -o build/$*.o $<
+	$(CC)-ld -m elf32lriscv -Ttext=0x0 -o $@ build/$*.o
 
 # Generate Verilog for the Nexys 4 DDR board top level and check the pin assignments
 PROG ?= blink
+export PROG
+
 nexys: build/$(PROG).out
-	sbt "runMain Nexys4Top"
+	PROG=$(PROG) sbt "runMain Nexys4Top $(PROG)"
 	python3 vivado/check_xdc.py nexys4
 
 basys: build/$(PROG).out
-	sbt "runMain Basys3Top"
+	PROG=$(PROG) sbt "runMain Basys3Top $(PROG)"
 	python3 vivado/check_xdc.py basys3
 
 # Synthesize, place and route, and write a bitstream with Vivado in Docker
