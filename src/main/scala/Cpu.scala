@@ -58,9 +58,16 @@ class Cpu(
   val pc = RegInit(textStartWord)
   val nextPc = WireDefault(pc + 1.U)
   val flush = WireDefault(false.B)
+  val busWait  = RegInit(false.B)
+  val busStall = WireDefault(false.B)
+
   val instr = memory(pc - textStartWord)
-  val instrReg = RegNext(Mux(flush, 0x13.U(32.W), instr), 0x13.U(32.W)) // 0x13 = NOP
-  val pcReg = RegNext(pc, 0.U(30.W))
+  val instrReg = RegInit(0x13.U(32.W)) // 0x13 = NOP
+  val pcReg    = RegInit(0.U(30.W))
+  when(!busStall) {
+    instrReg := Mux(flush, 0x13.U(32.W), instr)
+    pcReg    := pc
+  }
   /*--- Pipeline stage 2: DECODE --- */
   // the register file
   val regs = RegInit(VecInit(Seq.fill(32)(0.U(32.W))))
@@ -86,6 +93,7 @@ class Cpu(
   val deNop = 0.U.asTypeOf(new DeBundle)
   deNop.opcode := "b0010011".U // addi x0, x0, 0
   val deReg = RegInit(deNop)
+
   val result = WireDefault(0.U(32.W))
   val writeBack = WireDefault(false.B)
   // Forward from Stage 3 (Writeback) if Stage 3 is writing to decRs1 or decRs2 right now
@@ -107,8 +115,9 @@ class Cpu(
   deNext.funct3 := decFunct3
   deNext.funct7 := decFunct7
   deNext.isEcall := (instrReg === "h73".U)
-  deReg := Mux(flush || io.halted, deNop, deNext)
-
+  when(!busStall) {
+    deReg := Mux(flush || io.halted, deNop, deNext)
+  }
   /*--- Pipeline stage 3: EXECUTE --- */
   val op1 = deReg.op1
   val op2 = deReg.op2
@@ -230,17 +239,22 @@ val loadHalf   = loadWindow(15, 0)
         result := Cat(deReg.pc, 0.U(2.W)) + immediate // add upper immediate to pc
       }
       is("b0000011".U) { // load
-        writeBack := true.B
-        when(isPeriph) {
+        when(isPeriph && !busWait) {
           io.bus.read := true.B
           io.bus.addr := loadAddr
-        }
-        switch(funct3) {
-          is("b000".U) { result := loadByte.asSInt.pad(32).asUInt } // lb (sign-extended)
-          is("b001".U) { result := loadHalf.asSInt.pad(32).asUInt } // lh
-          is("b010".U) { result := loadWord } // lw
-          is("b100".U) { result := loadByte } // lbu (zero-extended)
-          is("b101".U) { result := loadHalf } // lhu
+          busWait     := true.B
+          busStall    := true.B
+          nextPc      := pc
+        }.otherwise {
+          busWait := false.B
+          writeBack := true.B
+          switch(funct3) {
+            is("b000".U) { result := loadByte.asSInt.pad(32).asUInt } // lb (sign-extended)
+            is("b001".U) { result := loadHalf.asSInt.pad(32).asUInt } // lh
+            is("b010".U) { result := loadWord } // lw
+            is("b100".U) { result := loadByte } // lbu (zero-extended)
+            is("b101".U) { result := loadHalf } // lhu
+          }
         }
       }
       is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)

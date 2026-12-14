@@ -57,8 +57,10 @@ class SoC(
   uart.io.port.write  := cpu.io.bus.write && toUart
   uart.io.port.addr   := cpu.io.bus.addr - uartAddr
   uart.io.port.wrData := cpu.io.bus.wrData
-  
-  cpu.io.bus.rdData := Mux(toUart, uart.io.port.rdData, 0.U)
+
+  // 1-cycle delayed rdData  
+  val wasUart = RegNext(toUart && cpu.io.bus.read, false.B)
+  cpu.io.bus.rdData := Mux(wasUart, uart.io.port.rdData, 0.U)
 
   io.halted := cpu.io.halted
   io.led := leds.io.pins
