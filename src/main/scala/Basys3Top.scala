@@ -8,7 +8,7 @@ object Basys3Top extends App {
   //   riscv-none-elf-as -march=rv32i -mabi=ilp32 -o build/blink.out demo/blink.s
   val program = Executable.from("build/blink.out").getSegment(".text").getWords
   emitVerilog(
-    new Nexys4Top(100000000, 9600, program = program, useCpu = true),
+    new Basys3Top(100000000, 9600, program = program, useCpu = true),
     Array("--target-dir", "generated/nexys4")
   )
 }
