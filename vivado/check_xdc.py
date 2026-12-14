@@ -6,6 +6,8 @@ port that is not constrained makes write_bitstream fail with the NSTD-1 / UCIO-1
 errors. Run this after generating the Verilog:
 
     sbt "runMain Basys3Top"
+    or
+    sbt "runMain Nexys4Top"
     python3 vivado/check_xdc.py basys3
 """
 

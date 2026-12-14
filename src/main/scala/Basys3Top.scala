@@ -6,14 +6,16 @@ import lib.peripherals.{MemoryMappedUart, StringStreamer}
 object Basys3Top extends App {
   // the program the processor runs, assemble it first:
   //   riscv-none-elf-as -march=rv32i -mabi=ilp32 -o build/blink.out demo/blink.s
-  val program = Executable.from("build/blink.out").getSegment(".text").getWords
+  val progName = sys.env.getOrElse("PROG", "blink")
+  val program = Executable.from(s"build/$progName.out").getSegment(".text").getWords
+
   emitVerilog(
     new Basys3Top(100000000, 9600, program = program, useCpu = true),
     Array("--target-dir", "generated/basys3")
   )
 }
 
-/** Board bring-up ("blinking LED") top level for the Digilent Basys3.
+/** Board bring-up ("blinking LED") top level for the Digilent Basys3
   *
   * Pin assignments live in `vivado/Basys3.xdc`, which uses the exact port names of this
   * module (`clock`, `reset`, `io_led`, `io_sw`, ...). Keep the two in sync.
@@ -28,7 +30,7 @@ object Basys3Top extends App {
   * power-on reset is generated here. `reset` itself is wired to the center button (BTNC),
   * which allows a manual reset at any time.
   *
-  * @param freq       clock frequency in Hz (100 MHz on the Nexys 4 DDR)
+  * @param freq       clock frequency in Hz (100 MHz on the Basys3)
   * @param baud       baud rate of the UART
   * @param porCycles  number of cycles the power-on reset is asserted
   * @param blinkBits  log2 of the heartbeat divider, 24 is about 6 Hz at 100 MHz
@@ -53,10 +55,10 @@ class Basys3Top(
     val sw = Input(UInt(16.W))
 
     /** user buttons, BTNC is used as `reset` */
-    //val btnU = Input(Bool())
-    //val btnD = Input(Bool())
-    //val btnL = Input(Bool())
-    //val btnR = Input(Bool())
+    val btnU = Input(Bool())
+    val btnD = Input(Bool())
+    val btnL = Input(Bool())
+    val btnR = Input(Bool())
 
     /** seven segment display, segments CA to CG and DP, active low */
     val seg = Output(UInt(8.W))
@@ -80,38 +82,27 @@ class Basys3Top(
   val sysReset = reset.asBool || !porDone
 
   withReset(sysReset) {
-    val stringStreamer = StringStreamer(s"Hello from the Basys3 at $freq Hz\n")
-
-    val mmUart = MemoryMappedUart(
-      freq,
-      baud,
-      txBufferDepth = 8,
-      rxBufferDepth = 8
-    )
-
-    stringStreamer.io.port <> mmUart.io.port
-    io.uartTx := mmUart.io.pins.tx
-    mmUart.io.pins.rx := io.uartRx
-
     if (useCpu) {
-      // the processor drives the LEDs through the bus
-      val soc = Module(new SoC(program))
+      // the processor drives the LEDs and the UART through the bus
+      val soc = Module(new SoC(program, freq, baud))
       io.led := soc.io.led
+      io.uartTx := soc.io.uartTx
+      soc.io.uartRx := io.uartRx
     } else {
+      val stringStreamer = StringStreamer(s"Hello from the Basys3 at $freq Hz\n")
+      val mmUart = MemoryMappedUart(freq, baud, txBufferDepth = 8, rxBufferDepth = 8)
+      stringStreamer.io.port <> mmUart.io.port
+      io.uartTx := mmUart.io.pins.tx
+      mmUart.io.pins.rx := io.uartRx
+
       // rotating heartbeat on the lower 8 LEDs
       val divider = Counter(1 << blinkBits)
       val heartbeat = RegInit(1.U(8.W))
-      when(divider.inc()) {
-        heartbeat := heartbeat.rotateLeft(1)
-      }
-
+      when(divider.inc()) { heartbeat := heartbeat.rotateLeft(1) }
       io.led := io.sw(15, 8) ## heartbeat
     }
 
-    // blank the display for now, a seven segment driver is a nice later exercise
-    // (e.g. show the cycle count of your processor)
     io.seg := "b1111_1111".U
-    io.an := "b1111".U
+    io.an := "b1111_1111".U
   }
-
 }

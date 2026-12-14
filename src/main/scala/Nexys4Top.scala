@@ -6,7 +6,9 @@ import lib.peripherals.{MemoryMappedUart, StringStreamer}
 object Nexys4Top extends App {
   // the program the processor runs, assemble it first:
   //   riscv-none-elf-as -march=rv32i -mabi=ilp32 -o build/blink.out demo/blink.s
-  val program = Executable.from("build/blink.out").getSegment(".text").getWords
+  val progName = sys.env.getOrElse("PROG", "blink")
+  val program = Executable.from(s"build/$progName.out").getSegment(".text").getWords
+
   emitVerilog(
     new Nexys4Top(100000000, 9600, program = program, useCpu = true),
     Array("--target-dir", "generated/nexys4")
@@ -80,38 +82,27 @@ class Nexys4Top(
   val sysReset = reset.asBool || !porDone
 
   withReset(sysReset) {
-    val stringStreamer = StringStreamer(s"Hello from the Nexys4 DDR at $freq Hz\n")
-
-    val mmUart = MemoryMappedUart(
-      freq,
-      baud,
-      txBufferDepth = 8,
-      rxBufferDepth = 8
-    )
-
-    stringStreamer.io.port <> mmUart.io.port
-    io.uartTx := mmUart.io.pins.tx
-    mmUart.io.pins.rx := io.uartRx
-
     if (useCpu) {
-      // the processor drives the LEDs through the bus
-      val soc = Module(new SoC(program))
+      // the processor drives the LEDs and the UART through the bus
+      val soc = Module(new SoC(program, freq, baud))
       io.led := soc.io.led
+      io.uartTx := soc.io.uartTx
+      soc.io.uartRx := io.uartRx
     } else {
+      val stringStreamer = StringStreamer(s"Hello from the Nexys4DDR at $freq Hz\n")
+      val mmUart = MemoryMappedUart(freq, baud, txBufferDepth = 8, rxBufferDepth = 8)
+      stringStreamer.io.port <> mmUart.io.port
+      io.uartTx := mmUart.io.pins.tx
+      mmUart.io.pins.rx := io.uartRx
+
       // rotating heartbeat on the lower 8 LEDs
       val divider = Counter(1 << blinkBits)
       val heartbeat = RegInit(1.U(8.W))
-      when(divider.inc()) {
-        heartbeat := heartbeat.rotateLeft(1)
-      }
-
+      when(divider.inc()) { heartbeat := heartbeat.rotateLeft(1) }
       io.led := io.sw(15, 8) ## heartbeat
     }
 
-    // blank the display for now, a seven segment driver is a nice later exercise
-    // (e.g. show the cycle count of your processor)
     io.seg := "b1111_1111".U
     io.an := "b1111_1111".U
   }
-
 }

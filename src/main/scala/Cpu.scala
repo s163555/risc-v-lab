@@ -133,20 +133,22 @@ val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(VecInit(Seq.fill(
 val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(VecInit(Seq.fill(4)(false.B)))))
 
 // Helper: reads 1 byte from bank b, falling back to preloaded ELF data with preload=true
-def readBankByte(b: Int, wordAddr: UInt): UInt = {
-  val idx    = wordAddr(9, 0)
-  val ramVal = banks(b).read(idx)
-  if (preload) {
-    val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
-    val dIdx   = wordAddr - dataStartWord
+  def readBankByte(b: Int, wordAddr: UInt): UInt = {
+    val idx    = wordAddr(9, 0)
+    val ramVal = banks(b).read(idx)
     val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
     val pIdx   = wordAddr - textStartWord
-    Mux(inData && !dataWritten(dIdx)(b), dataInitVec(dIdx)(8 * b + 7, 8 * b),
-    Mux(inProg && !progWritten(pIdx)(b), memory(pIdx)(8 * b + 7, 8 * b), ramVal))
-  } else {
-    ramVal
+    val progByte = memory(pIdx)(8 * b + 7, 8 * b)
+
+    if (preload) {
+      val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
+      val dIdx   = wordAddr - dataStartWord
+      Mux(inData && !dataWritten(dIdx)(b), dataInitVec(dIdx)(8 * b + 7, 8 * b),
+      Mux(inProg && !progWritten(pIdx)(b), progByte, ramVal))
+    } else {
+      Mux(inProg, progByte, ramVal)
+    }
   }
-}
 
 // Above 0xF000_0000: peripherals on io.bus; below: 4 kB internal RAM
 val isPeriph    = loadAddr(31, 28) === "hF".U
@@ -155,8 +157,9 @@ val byteOffset  = loadAddr(1, 0)
 
 // Each bank b accesses either memWordAddr (b >= byteOffset) or memWordAddr + 1 (b < byteOffset)
 val bankWordAddrs = (0 until 4).map(b => Mux(b.U < byteOffset, memWordAddr + 1.U, memWordAddr))
-val bankBytes     = VecInit((0 until 4).map(b => readBankByte(b, bankWordAddrs(b))))
-val loadWindow    = Mux(isPeriph, 0.U(32.W), ((bankBytes.asUInt ## bankBytes.asUInt) >> (byteOffset << 3))(31, 0))
+val bankBytes = VecInit((0 until 4).map(b => readBankByte(b, bankWordAddrs(b))))
+// val loadWindow = Mux(isPeriph, 0.U(32.W), ((bankBytes.asUInt ## bankBytes.asUInt) >> (byteOffset << 3))(31, 0))
+val loadWindow = Mux(isPeriph, io.bus.rdData, ((bankBytes.asUInt ## bankBytes.asUInt) >> (byteOffset << 3))(31, 0))
 
 val loadWord   = loadWindow(31, 0)
 val loadByte   = loadWindow(7, 0)
@@ -228,6 +231,10 @@ val loadHalf   = loadWindow(15, 0)
       }
       is("b0000011".U) { // load
         writeBack := true.B
+        when(isPeriph) {
+          io.bus.read := true.B
+          io.bus.addr := loadAddr
+        }
         switch(funct3) {
           is("b000".U) { result := loadByte.asSInt.pad(32).asUInt } // lb (sign-extended)
           is("b001".U) { result := loadHalf.asSInt.pad(32).asUInt } // lh
