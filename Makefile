@@ -6,9 +6,10 @@ doit:
 #   make test CC=riscv-none-elf     xPack toolchain
 #   make test CC=riscv64-elf        Homebrew toolchain
 CC = riscv-none-elf
+#CC = riscv64-elf
 
 # Run the test
-test:
+test: build/blinkfast.out build/hellofast.out build/blink.out build/hello.out
 	$(MAKE) CC=$(CC) -C tests
 	sbt test
 
@@ -21,20 +22,19 @@ clean:
 	git clean -fd
 
 # Assemble demo programs
-build/blink.out: demo/blink.s
+build/%.out: demo/%.s
 	@mkdir -p build
 	$(CC)-as -march=rv32i -mabi=ilp32 -o $@ $<
 
-
 # Generate Verilog for the Nexys 4 DDR board top level and check the pin assignments
-nexys: build/blink.out
+PROG ?= blink
+nexys: build/$(PROG).out
 	sbt "runMain Nexys4Top"
 	python3 vivado/check_xdc.py nexys4
 
-basys: build/blink.out
+basys: build/$(PROG).out
 	sbt "runMain Basys3Top"
 	python3 vivado/check_xdc.py basys3
-
 
 # Synthesize, place and route, and write a bitstream with Vivado in Docker
 # The image is detected automatically, override with: make bit VIVADO_IMAGE=repo:tag
