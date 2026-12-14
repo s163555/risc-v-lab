@@ -29,8 +29,10 @@ report_utilization -file $outdir/utilization_synth.rpt
 
 opt_design -directive RuntimeOptimized
 place_design -directive RuntimeOptimized
-# phys_opt_design   ;# skipped during quick iteration; re-enable for final timing closure
+# skip phys_opt_design during quick iteration; re-enable for final timing closure
+phys_opt_design
 route_design -directive RuntimeOptimized
+phys_opt_design
 
 report_utilization -file $outdir/utilization_route.rpt
 report_timing_summary -max_paths 10 -file $outdir/timing_summary.rpt

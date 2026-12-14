@@ -1,4 +1,4 @@
-# Vivado batch build for the Nexys 4 DDR / Nexys A7-100T.
+# Vivado batch build for the Basys3.
 # Run from the repository root, after `sbt "runMain Nexys4Top"`:
 #   vivado -mode batch -source vivado/build.tcl
 # The reports written to build/vivado are the numbers for the course abstract:
@@ -16,7 +16,7 @@ file mkdir $outdir
 # and both files define the same submodules, which would be a duplicate module error
 set sources [glob -nocomplain $srcdir/*.v]
 if { [llength $sources] == 0 } {
-    error "no Verilog found in $srcdir, run: sbt \"runMain Nexys4Top\""
+    error "no Verilog found in $srcdir, run: sbt \"runMain Nexys3Top\""
 }
 read_verilog $sources
 read_xdc vivado/Basys3.xdc
@@ -26,8 +26,10 @@ report_utilization -file $outdir/utilization_synth.rpt
 
 opt_design
 place_design
+# skip phys_opt_design during quick iteration; re-enable for final timing closure
 phys_opt_design
 route_design
+phys_opt_design
 
 report_utilization -file $outdir/utilization_route.rpt
 report_timing_summary -max_paths 10 -file $outdir/timing_summary.rpt

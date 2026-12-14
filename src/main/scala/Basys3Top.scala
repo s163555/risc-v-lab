@@ -9,7 +9,7 @@ object Basys3Top extends App {
   val program = Executable.from("build/blink.out").getSegment(".text").getWords
   emitVerilog(
     new Basys3Top(100000000, 9600, program = program, useCpu = true),
-    Array("--target-dir", "generated/nexys4")
+    Array("--target-dir", "generated/basys3")
   )
 }
 
