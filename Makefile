@@ -20,13 +20,18 @@ clean:
 	@rm -rf build generated
 	git clean -fd
 
+# Assemble demo programs
+build/blink.out: demo/blink.s
+	@mkdir -p build
+	$(CC)-as -march=rv32i -mabi=ilp32 -o $@ $<
+
 
 # Generate Verilog for the Nexys 4 DDR board top level and check the pin assignments
-nexys:
+nexys: build/blink.out
 	sbt "runMain Nexys4Top"
 	python3 vivado/check_xdc.py nexys4
 
-basys:
+basys: build/blink.out
 	sbt "runMain Basys3Top"
 	python3 vivado/check_xdc.py basys3
 

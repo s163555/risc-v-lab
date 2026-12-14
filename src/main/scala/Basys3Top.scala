@@ -1,12 +1,15 @@
 import chisel3._
 import chisel3.util._
-
+import lib.Executable
 import lib.peripherals.{MemoryMappedUart, StringStreamer}
 
 object Basys3Top extends App {
+  // the program the processor runs, assemble it first:
+  //   riscv-none-elf-as -march=rv32i -mabi=ilp32 -o build/blink.out demo/blink.s
+  val program = Executable.from("build/blink.out").getSegment(".text").getWords
   emitVerilog(
-    new Basys3Top(100000000, 9600),
-    Array("--target-dir", "generated/basys3")
+    new Nexys4Top(100000000, 9600, program = program, useCpu = true),
+    Array("--target-dir", "generated/nexys4")
   )
 }
 
@@ -34,7 +37,9 @@ class Basys3Top(
     freq: Int,
     baud: Int,
     porCycles: Int = 1 << 16,
-    blinkBits: Int = 24
+    blinkBits: Int = 24,
+    program: Seq[Long] = Seq(0x13L),
+    useCpu: Boolean = false
 ) extends Module {
   require(porCycles > 0, "porCycles must be positive")
   require(blinkBits >= 1 && blinkBits <= 31, "blinkBits must be in 1 to 31")
@@ -88,14 +93,20 @@ class Basys3Top(
     io.uartTx := mmUart.io.pins.tx
     mmUart.io.pins.rx := io.uartRx
 
-    // rotating heartbeat on the lower 8 LEDs
-    val divider = Counter(1 << blinkBits)
-    val heartbeat = RegInit(1.U(8.W))
-    when(divider.inc()) {
-      heartbeat := heartbeat.rotateLeft(1)
-    }
+    if (useCpu) {
+      // the processor drives the LEDs through the bus
+      val soc = Module(new SoC(program))
+      io.led := soc.io.led
+    } else {
+      // rotating heartbeat on the lower 8 LEDs
+      val divider = Counter(1 << blinkBits)
+      val heartbeat = RegInit(1.U(8.W))
+      when(divider.inc()) {
+        heartbeat := heartbeat.rotateLeft(1)
+      }
 
-    io.led := io.sw(15, 8) ## heartbeat
+      io.led := io.sw(15, 8) ## heartbeat
+    }
 
     // blank the display for now, a seven segment driver is a nice later exercise
     // (e.g. show the cycle count of your processor)

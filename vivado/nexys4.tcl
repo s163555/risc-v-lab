@@ -12,6 +12,8 @@ set outdir build/vivado
 
 file mkdir $outdir
 
+set_param general.maxThreads 4
+
 # only read the directory of the board top level, generated/ also holds HelloWorld.v
 # and both files define the same submodules, which would be a duplicate module error
 set sources [glob -nocomplain $srcdir/*.v]
@@ -21,13 +23,14 @@ if { [llength $sources] == 0 } {
 read_verilog $sources
 read_xdc vivado/Nexys4DDR.xdc
 
-synth_design -top $top -part $part
+# Fast iteration settings (remove -directive RuntimeOptimized for final course abstract numbers)
+synth_design -top $top -part $part -directive RuntimeOptimized
 report_utilization -file $outdir/utilization_synth.rpt
 
-opt_design
-place_design
-phys_opt_design
-route_design
+opt_design -directive RuntimeOptimized
+place_design -directive RuntimeOptimized
+# phys_opt_design   ;# skipped during quick iteration; re-enable for final timing closure
+route_design -directive RuntimeOptimized
 
 report_utilization -file $outdir/utilization_route.rpt
 report_timing_summary -max_paths 10 -file $outdir/timing_summary.rpt
