@@ -30,3 +30,5 @@ __pycache__/
 
 # MacOS
 .DS_Store
+
+tight_setup_hold_pins.txt
