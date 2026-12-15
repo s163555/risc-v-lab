@@ -19,7 +19,7 @@ class SoCTest extends AnyFlatSpec with ChiselScalatestTester {
   it should "write the LED register over the bus" in {
     test(new SoC(words("blinkfast"))) { dut =>
       dut.clock.setTimeout(0)
-      dut.clock.step(20)
+      dut.clock.step(words("blinkfast").length + 10)
       // the first sw in the program writes 1, so LED0 must be on
       dut.io.led.expect(1.U)
     }

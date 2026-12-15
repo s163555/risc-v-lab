@@ -36,6 +36,16 @@ class Cpu(
     val isEcall = Bool()
   }
 
+  class EmBundle extends Bundle {
+    val rd        = UInt(5.W)
+    val aluResult = UInt(32.W)
+    val rs2Val    = UInt(32.W)
+    val opcode    = UInt(7.W)
+    val funct3    = UInt(3.W)
+    val writeBack = Bool()
+    val isEcall   = Bool()
+  }
+
   val io = IO(new Bundle {
 
     /** true when the program is finished */
@@ -75,13 +85,14 @@ class Cpu(
   val flush    = WireDefault(false.B)
   val busWait  = RegInit(false.B)
   val busStall = WireDefault(false.B)
+  val loadStall = WireDefault(false.B)
   // Fetch 32-bit instruction directly from the 4 unified byte banks
   val instr = imem.read(pc(11, 0))
   val instrReg = RegInit(0x13.U(32.W)) // 0x13 = NOP
   val pcReg    = RegInit(0.U(30.W))
-  when(!busStall) {
+  when(!(busStall || loadStall)) {
     instrReg := Mux(flush, 0x13.U(32.W), instr)
-    pcReg    := pc
+    pcReg := pc
   }
   /*--- Pipeline stage 2: DECODE --- */
   // the register file
@@ -108,13 +119,26 @@ class Cpu(
   val deNop = 0.U.asTypeOf(new DeBundle)
   deNop.opcode := "b0010011".U // addi x0, x0, 0
   val deReg = RegInit(deNop)
+  val emNop = 0.U.asTypeOf(new EmBundle)
+  val emReg = RegInit(emNop)
+  val exResult    = WireDefault(0.U(32.W))
+  val exWriteBack = WireDefault(false.B)
+  val wbResult    = WireDefault(0.U(32.W))
+  val wbWriteBack = WireDefault(false.B)
 
-  val result = WireDefault(0.U(32.W))
-  val writeBack = WireDefault(false.B)
-  // Forward from Stage 3 (Writeback) if Stage 3 is writing to decRs1 or decRs2 right now
-  val fwdOp1 = Mux(writeBack && (deReg.rd =/= 0.U) && (deReg.rd === decRs1), result, regs(decRs1))
-  val fwdOp2 = Mux(writeBack && (deReg.rd =/= 0.U) && (deReg.rd === decRs2), result, regs(decRs2))
+  // Priority: Stage 3 (newest) > Stage 4 (older) > Register File
+  val fwdOp1 = Mux(exWriteBack && (deReg.rd =/= 0.U) && (deReg.rd === decRs1), exResult,
+              Mux(wbWriteBack && (emReg.rd =/= 0.U) && (emReg.rd === decRs1), wbResult, regs(decRs1)))
+  val fwdOp2 = Mux(exWriteBack && (deReg.rd =/= 0.U) && (deReg.rd === decRs2), exResult,
+              Mux(wbWriteBack && (emReg.rd =/= 0.U) && (emReg.rd === decRs2), wbResult, regs(decRs2)))
 
+  // Load-use hazard detection (Load in Stage 3 whose rd matches Stage 2 rs1 or rs2)
+  val decUsesRs1 = decOpcode =/= "b0110111".U && decOpcode =/= "b0010111".U && decOpcode =/= "b1101111".U
+  val decUsesRs2 = decOpcode === "b0110011".U || decOpcode === "b0100011".U || decOpcode === "b1100011".U
+  val exIsLoad   = deReg.opcode === "b0000011".U
+  when(exIsLoad && (deReg.rd =/= 0.U) && ((decUsesRs1 && deReg.rd === decRs1) || (decUsesRs2 && deReg.rd === decRs2))) {
+    loadStall := true.B
+  }
   val deNext = Wire(new DeBundle)
   deNext.pc := pcReg
   deNext.rs1 := decRs1
@@ -131,7 +155,7 @@ class Cpu(
   deNext.funct7 := decFunct7
   deNext.isEcall := (instrReg === "h73".U)
   when(!busStall) {
-    deReg := Mux(flush || io.halted, deNop, deNext)
+    deReg := Mux(flush || loadStall || io.halted, deNop, deNext)
   }
   /*--- Pipeline stage 3: EXECUTE --- */
   val op1 = deReg.op1
@@ -146,73 +170,24 @@ class Cpu(
   val jImmediate = deReg.jImmediate
   val loadAddr = op1 + immediate
 
-/*--- Pipeline stage 4: MEMORY --- */
-  def readBankByte(b: Int, wordAddr: UInt): UInt = {
-    banks(b).read(wordAddr(11, 0))
-  }
-
-  // Above 0xF000_0000: peripherals on io.bus; below: 16 KB internal RAM
-  val isPeriph    = loadAddr(31, 28) === "hF".U
-  val memWordAddr = loadAddr(31, 2)
-  val byteOffset  = loadAddr(1, 0)
-
-  val bankWordAddrs = (0 until 4).map(b => Mux(b.U < byteOffset, memWordAddr + 1.U, memWordAddr))
-  val bankBytes     = VecInit((0 until 4).map(b => readBankByte(b, bankWordAddrs(b))))
-  val rawWord       = Mux(isPeriph, io.bus.rdData, bankBytes.asUInt)
-  val loadWindow    = ((rawWord ## rawWord) >> (byteOffset << 3))(31, 0)
-
-  val loadWord = loadWindow(31, 0)
-  val loadByte = loadWindow(7, 0)
-  val loadHalf = loadWindow(15, 0)
-
-  val halted = RegInit(false.B)
-  when(deReg.isEcall) {
-    halted := true.B
-  }
-
-  io.halted := halted
-  when(!io.halted) {
+  when(!io.halted && !busStall) {
     switch(opcode) {
       is("b0010011".U, "b0110011".U) { // alu operations (r-type and i-type)
-        writeBack := true.B
-        switch(funct3) {
-          is("b000".U) {// addi, add, sub
-            when(opcode === "b0110011".U && funct7 === "b0100000".U) {
-              result := op1 - op2 // sub
-            }.otherwise {
-              result := op1 + op2 // add / addi
-            }
-          }
-          is("b100".U) { // xor, xori
-            result := op1 ^ op2
-          }
-          is("b110".U) { // or, ori
-            result := op1 | op2
-          }
-          is("b111".U) { // and, andi
-            result := op1 & op2
-          }
-          is("b010".U) { // slt, slti (signed int comparison)
-            result := (op1.asSInt < op2.asSInt).asUInt
-          }
-          is("b011".U) { // sltu, sltiu (unsigned int comparison)
-            result := (op1 < op2).asUInt
-          }
-          is("b001".U) { // sll, slli
-            result := (op1 << shamt)(31,0)
-          }
-          is("b101".U) { // srl, srli, sra, srai 
-            when(funct7 === "b0100000".U) {
-              result := (op1.asSInt >> shamt).asUInt // arithmetic right shift
-            }.otherwise {
-              result := op1 >> shamt // logical right shift
-            }
-          }
+        exWriteBack := true.B
+        switch(funct3) { 
+          is("b000".U) { exResult := Mux(opcode === "b0110011".U && funct7 === "b0100000".U, op1 - op2, op1 + op2) } // addi, add, sub
+          is("b100".U) { exResult := op1 ^ op2 } // xor, xori
+          is("b110".U) { exResult := op1 | op2 } // or, ori
+          is("b111".U) { exResult := op1 & op2 } // and, andi
+          is("b010".U) { exResult := (op1.asSInt < op2.asSInt).asUInt } // slt, slti (signed int comparison)
+          is("b011".U) { exResult := (op1 < op2).asUInt } // sltu, sltiu (unsigned int comparison)
+          is("b001".U) { exResult := (op1 << shamt)(31,0) } // sll, slli
+          is("b101".U) { exResult := Mux(funct7 === "b0100000".U, (op1.asSInt >> shamt).asUInt, op1 >> shamt) } // srl, srli, sra, srai 
         }
       }
       is("b0110111".U) { // load upper immediate
-        writeBack := true.B
-        result := immediate
+        exWriteBack := true.B
+        exResult := immediate
       }
       is("b1100011".U) { // branch instructions
         switch(funct3) {
@@ -225,65 +200,108 @@ class Cpu(
         }
       }
       is("b0010111".U) { // auipc
-        writeBack := true.B
-        result := Cat(deReg.pc, 0.U(2.W)) + immediate // add upper immediate to pc
+        exWriteBack := true.B
+        exResult := Cat(deReg.pc, 0.U(2.W)) + immediate // add upper immediate to pc
       }
-      is("b0000011".U) { // load
-        when(isPeriph && !busWait) {
-          io.bus.read := true.B
-          io.bus.addr := loadAddr
-          busWait     := true.B
-          busStall    := true.B
-          nextPc      := pc
-        }.otherwise {
-          busWait := false.B
-          writeBack := true.B
-          switch(funct3) {
-            is("b000".U) { result := loadByte.asSInt.pad(32).asUInt } // lb (sign-extended)
-            is("b001".U) { result := loadHalf.asSInt.pad(32).asUInt } // lh
-            is("b010".U) { result := loadWord } // lw
-            is("b100".U) { result := loadByte } // lbu (zero-extended)
-            is("b101".U) { result := loadHalf } // lhu
-          }
-        }
+      is("b0000011".U, "b0100011".U) { // load
+        exResult := loadAddr
       }
-      is("b0100011".U) { // store (supports aligned & unaligned sb, sh, sw)
-      when(isPeriph) {
-        io.bus.writeRequest(loadAddr, deReg.rs2Val)
-      }.otherwise {
-        val numBytes = Mux(funct3 === "b000".U, 1.U(3.W),
-                       Mux(funct3 === "b001".U, 2.U(3.W), 4.U(3.W)))
-        val rs2Bytes = VecInit((0 until 4).map(i => deReg.rs2Val(8 * i + 7, 8 * i)))
-
-        for (b <- 0 until 4) {
-          val byteIdx = (b.U - byteOffset)(1, 0)
-          when(byteIdx < numBytes) {
-            val wAddr = bankWordAddrs(b)
-            bankWrEn(b)   := true.B
-            bankWrAddr(b) := wAddr(11, 0)
-            bankWrData(b) := rs2Bytes(byteIdx)
-          }
-        }
-      }
-    }
       is("b1101111".U) { // jal
-        writeBack := true.B
-        result := Cat(deReg.pc + 1.U, 0.U(2.W))
+        exWriteBack := true.B
+        exResult := Cat(deReg.pc + 1.U, 0.U(2.W))
         nextPc := deReg.pc + jImmediate(31,2)
         flush := true.B
       }
       is("b1100111".U) { // jalr
-        writeBack := true.B
-        result := Cat(deReg.pc + 1.U, 0.U(2.W))
+        exWriteBack := true.B
+        exResult := Cat(deReg.pc + 1.U, 0.U(2.W))
         nextPc := (op1 + immediate)(31,2)
         flush := true.B
       }
     }
-    /*--- Pipeline stage 5: WRITEBACK --- */
-    when(writeBack && rd =/= 0.U) {
-      regs(rd) := result
+  }
+  val emNext = Wire(new EmBundle)
+  emNext.rd := rd
+  emNext.aluResult := exResult
+  emNext.rs2Val := deReg.rs2Val
+  emNext.opcode := opcode
+  emNext.funct3 := funct3
+  emNext.writeBack := exWriteBack
+  emNext.isEcall := deReg.isEcall
+
+  when(!busStall) {
+    emReg := Mux(io.halted, emNop, emNext)
+  }
+
+/*--- Pipeline stage 4: MEMORY --- */
+  val memAddr = emReg.aluResult
+  val isPeriph = memAddr(31, 28) === "hF".U
+  val memWordAddr = memAddr(31, 2)
+  val byteOffset = memAddr(1, 0)
+  val bankWordAddrs = (0 until 4).map(b => Mux(b.U < byteOffset, memWordAddr + 1.U, memWordAddr))
+  val bankBytes = VecInit((0 until 4).map(b => banks(b).read(bankWordAddrs(b)(11, 0))))
+  val rawWord = Mux(isPeriph, io.bus.rdData, bankBytes.asUInt)
+  val loadWindow = ((rawWord ## rawWord) >> (byteOffset << 3))(31, 0)
+
+  val loadWord = loadWindow(31, 0)
+  val loadByte = loadWindow(7, 0)
+  val loadHalf = loadWindow(15, 0)
+
+  val halted = RegInit(false.B)
+  when(emReg.isEcall && !busStall) {
+    halted := true.B
+  }
+
+  io.halted := halted
+  wbResult := emReg.aluResult
+  wbWriteBack := emReg.writeBack
+  
+  when(!io.halted) {
+    switch(emReg.opcode) {
+      is("b0000011".U) { // Load
+        when(isPeriph && !busWait) {
+          io.bus.read := true.B
+          io.bus.addr := memAddr
+          busWait := true.B
+          busStall := true.B
+          wbWriteBack := false.B
+        }.otherwise {
+          busWait := false.B
+          wbWriteBack := true.B
+          switch(emReg.funct3) {
+            is("b000".U) { wbResult := loadByte.asSInt.pad(32).asUInt }
+            is("b001".U) { wbResult := loadHalf.asSInt.pad(32).asUInt }
+            is("b010".U) { wbResult := loadWord }
+            is("b100".U) { wbResult := loadByte }
+            is("b101".U) { wbResult := loadHalf }
+          }
+        }
+      }
+      is("b0100011".U) { // Store
+        when(isPeriph) {
+          io.bus.writeRequest(memAddr, emReg.rs2Val)
+        }.otherwise {
+          val numBytes = Mux(emReg.funct3 === "b000".U, 1.U(3.W),
+                         Mux(emReg.funct3 === "b001".U, 2.U(3.W), 4.U(3.W)))
+          val rs2Bytes = VecInit((0 until 4).map(i => emReg.rs2Val(8 * i + 7, 8 * i)))
+          for (b <- 0 until 4) {
+            val byteIdx = (b.U - byteOffset)(1, 0)
+            when(byteIdx < numBytes) {
+              val wAddr = bankWordAddrs(b)
+              bankWrEn(b)   := true.B
+              bankWrAddr(b) := wAddr(11, 0)
+              bankWrData(b) := rs2Bytes(byteIdx)
+            }
+          }
+        }
+      }
+    }
+
+    when(wbWriteBack && emReg.rd =/= 0.U) {
+      regs(emReg.rd) := wbResult
     }
   }
+
   when(io.memWrite.valid) {
     imem.write(io.memWrite.bits.addr(11, 0), io.memWrite.bits.data)
     for (b <- 0 until 4) {
@@ -292,7 +310,7 @@ class Cpu(
       bankWrData(b) := io.memWrite.bits.data(8 * b + 7, 8 * b)
     }
   }
-  pc := nextPc
+  pc := Mux(busStall || loadStall, pc, nextPc)
   io.dbgRegs := regs
 
 }
