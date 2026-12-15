@@ -79,23 +79,42 @@ class CpuTest extends AnyFlatSpec with ChiselScalatestTester {
   /** run one program and return a one line result */
   def run(suite: String, name: String): String = {
     var result = ""
+    val progWords = loadProgram(suite, name)
+    val dataWords = loadData(suite, name)
+    val tStart    = loadTextStart(suite, name)
+    val dStart    = loadDataStart(suite, name)
 
     test(
       new Cpu(
-        loadProgram(suite, name),
-        loadData(suite, name),
-        loadDataStart(suite, name),
-        loadTextStart(suite, name)
+        program   = Seq.empty,
+        textStart = tStart,
+        preload   = false
       )
     ) { dut =>
       dut.clock.setTimeout(0)
+      dut.reset.poke(true.B)
+      dut.io.memWrite.valid.poke(true.B)
+      for ((word, i) <- progWords.zipWithIndex) {
+        val wordAddr = ((tStart >> 2) + i) & 0xfffL
+        dut.io.memWrite.bits.addr.poke(wordAddr.U)
+        dut.io.memWrite.bits.data.poke(word.U)
+        dut.clock.step()
+      }
+      for ((word, i) <- dataWords.zipWithIndex) {
+        val wordAddr = ((dStart >> 2) + i) & 0xfffL
+        dut.io.memWrite.bits.addr.poke(wordAddr.U)
+        dut.io.memWrite.bits.data.poke(word.U)
+        dut.clock.step()
+      } 
+      // Release reset and start execution
+      dut.io.memWrite.valid.poke(false.B)
+      dut.reset.poke(false.B)
       var cycles = 0
       while (!dut.io.halted.peek().litToBoolean && cycles < maxCycles) {
         dut.clock.step()
         cycles += 1
       }
       dut.clock.step(5) // let pipeline drain before reading register
-
       if (!dut.io.halted.peek().litToBoolean) {
         result = s"TIMEOUT, still running after $cycles cycles"
       } else if (hasGolden(suite, name)) {

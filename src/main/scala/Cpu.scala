@@ -46,6 +46,12 @@ class Cpu(
 
     /* peripherals here, LEDs, uart, etc */
     val bus = Bus.RequestPort()
+
+    /* write port for hardware bootloader */
+    val memWrite = Input(Valid(new Bundle {
+      val addr = UInt(12.W) // 4096 words = 16 KB unified RAM
+      val data = UInt(32.W)
+    }))
   })
 
   // no bus request unless memory asks
@@ -53,15 +59,24 @@ class Cpu(
 
   /*--- Pipeline stage 1: FETCH --- */
   // the program, this is your instruction memory
-  val memory = VecInit(program.map(_.U(32.W)))
+  val imem  = Mem(4096, UInt(32.W))
+  val banks = Seq.fill(4)(Mem(4096, UInt(8.W)))
+  val bankWrEn   = WireDefault(VecInit(Seq.fill(4)(false.B)))
+  val bankWrAddr = WireDefault(VecInit(Seq.fill(4)(0.U(12.W))))
+  val bankWrData = WireDefault(VecInit(Seq.fill(4)(0.U(8.W))))
+  for (b <- 0 until 4) {
+    when(bankWrEn(b)) {
+      banks(b).write(bankWrAddr(b), bankWrData(b))
+    }
+  }
   val textStartWord = (textStart >> 2).U(30.W)
-  val pc = RegInit(textStartWord)
-  val nextPc = WireDefault(pc + 1.U)
-  val flush = WireDefault(false.B)
+  val pc       = RegInit(textStartWord)
+  val nextPc   = WireDefault(pc + 1.U)
+  val flush    = WireDefault(false.B)
   val busWait  = RegInit(false.B)
   val busStall = WireDefault(false.B)
-
-  val instr = memory(pc - textStartWord)
+  // Fetch 32-bit instruction directly from the 4 unified byte banks
+  val instr = imem.read(pc(11, 0))
   val instrReg = RegInit(0x13.U(32.W)) // 0x13 = NOP
   val pcReg    = RegInit(0.U(30.W))
   when(!busStall) {
@@ -132,48 +147,23 @@ class Cpu(
   val loadAddr = op1 + immediate
 
 /*--- Pipeline stage 4: MEMORY --- */
-val dataInitVec = VecInit(if (data.nonEmpty) data.map(_.U(32.W)) else Seq(0.U(32.W)))
-val dataStartWord = (dataStart >> 2).U(30.W)
-val dataEndWord = ((dataStart >> 2) + data.length.toLong).U(30.W)
-
-// 4-byte memory with per-byte write enable
-val banks = Seq.fill(4)(Mem(1024, UInt(8.W)))
-val dataWritten = RegInit(VecInit(Seq.fill(data.length.max(1))(VecInit(Seq.fill(4)(false.B)))))
-val progWritten = RegInit(VecInit(Seq.fill(program.length.max(1))(VecInit(Seq.fill(4)(false.B)))))
-
-// Helper: reads 1 byte from bank b, falling back to preloaded ELF data with preload=true
-def readBankByte(b: Int, wordAddr: UInt): UInt = {
-  val idx = wordAddr(9, 0)
-  val ramVal = banks(b).read(idx)
-  val inProg = (wordAddr >= textStartWord) && (wordAddr < (textStartWord + program.length.U))
-  val pIdx = wordAddr - textStartWord
-  val progByte = memory(pIdx)(8 * b + 7, 8 * b)
-
-  if (preload) {
-    val inData = (data.nonEmpty).B && (wordAddr >= dataStartWord) && (wordAddr < dataEndWord)
-    val dIdx   = wordAddr - dataStartWord
-    Mux(inData && !dataWritten(dIdx)(b), dataInitVec(dIdx)(8 * b + 7, 8 * b),
-    Mux(inProg && !progWritten(pIdx)(b), progByte, ramVal))
-  } else {
-    Mux(inProg, progByte, ramVal)
+  def readBankByte(b: Int, wordAddr: UInt): UInt = {
+    banks(b).read(wordAddr(11, 0))
   }
-}
 
-// Above 0xF000_0000: peripherals on io.bus; below: 4 kB internal RAM
-val isPeriph    = loadAddr(31, 28) === "hF".U
-val memWordAddr = loadAddr(31, 2)
-val byteOffset  = loadAddr(1, 0)
+  // Above 0xF000_0000: peripherals on io.bus; below: 16 KB internal RAM
+  val isPeriph    = loadAddr(31, 28) === "hF".U
+  val memWordAddr = loadAddr(31, 2)
+  val byteOffset  = loadAddr(1, 0)
 
-// Each bank b accesses either memWordAddr (b >= byteOffset) or memWordAddr + 1 (b < byteOffset)
-val bankWordAddrs = (0 until 4).map(b => Mux(b.U < byteOffset, memWordAddr + 1.U, memWordAddr))
-val bankBytes = VecInit((0 until 4).map(b => readBankByte(b, bankWordAddrs(b))))
-// val loadWindow = Mux(isPeriph, 0.U(32.W), ((bankBytes.asUInt ## bankBytes.asUInt) >> (byteOffset << 3))(31, 0))
-val loadWindow = Mux(isPeriph, io.bus.rdData, ((bankBytes.asUInt ## bankBytes.asUInt) >> (byteOffset << 3))(31, 0))
+  val bankWordAddrs = (0 until 4).map(b => Mux(b.U < byteOffset, memWordAddr + 1.U, memWordAddr))
+  val bankBytes     = VecInit((0 until 4).map(b => readBankByte(b, bankWordAddrs(b))))
+  val rawWord       = Mux(isPeriph, io.bus.rdData, bankBytes.asUInt)
+  val loadWindow    = ((rawWord ## rawWord) >> (byteOffset << 3))(31, 0)
 
-val loadWord   = loadWindow(31, 0)
-val loadByte   = loadWindow(7, 0)
-val loadHalf   = loadWindow(15, 0)
-
+  val loadWord = loadWindow(31, 0)
+  val loadByte = loadWindow(7, 0)
+  val loadHalf = loadWindow(15, 0)
 
   val halted = RegInit(false.B)
   when(deReg.isEcall) {
@@ -266,19 +256,12 @@ val loadHalf   = loadWindow(15, 0)
         val rs2Bytes = VecInit((0 until 4).map(i => deReg.rs2Val(8 * i + 7, 8 * i)))
 
         for (b <- 0 until 4) {
-          val byteIdx = (b.U - byteOffset)(1, 0) // which byte of rs2Val lands in bank b
+          val byteIdx = (b.U - byteOffset)(1, 0)
           when(byteIdx < numBytes) {
             val wAddr = bankWordAddrs(b)
-            banks(b).write(wAddr(9, 0), rs2Bytes(byteIdx))
-
-            if (preload) {
-              when((data.nonEmpty).B && (wAddr >= dataStartWord) && (wAddr < dataEndWord)) {
-                dataWritten(wAddr - dataStartWord)(b) := true.B
-              }
-              when((wAddr >= textStartWord) && (wAddr < (textStartWord + program.length.U))) {
-                progWritten(wAddr - textStartWord)(b) := true.B
-              }
-            }
+            bankWrEn(b)   := true.B
+            bankWrAddr(b) := wAddr(11, 0)
+            bankWrData(b) := rs2Bytes(byteIdx)
           }
         }
       }
@@ -299,6 +282,14 @@ val loadHalf   = loadWindow(15, 0)
     /*--- Pipeline stage 5: WRITEBACK --- */
     when(writeBack && rd =/= 0.U) {
       regs(rd) := result
+    }
+  }
+  when(io.memWrite.valid) {
+    imem.write(io.memWrite.bits.addr(11, 0), io.memWrite.bits.data)
+    for (b <- 0 until 4) {
+      bankWrEn(b)   := true.B
+      bankWrAddr(b) := io.memWrite.bits.addr(11, 0)
+      bankWrData(b) := io.memWrite.bits.data(8 * b + 7, 8 * b)
     }
   }
   pc := nextPc
