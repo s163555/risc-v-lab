@@ -78,3 +78,22 @@ monitor:
 upload: build/$(PROG).out
 	@test -n "$(PORT)" || { echo "ERROR: No Digilent UART (/dev/cu.usbserial-*1) found."; exit 1; }
 	CC=$(CC) python3 scripts/upload.py build/$(PROG).out $(PORT) $(BAUD)
+
+# Open Vivado GUI on macOS with all outputs contained inside build/vivado/
+vivado_gui: nexys
+	@mkdir -p build/vivado
+	@command -v docker >/dev/null || { echo "ERROR: docker not found."; exit 1; }
+	@test -n "$(VIVADO_IMAGE)" || { echo "ERROR: no Vivado image found."; exit 1; }
+	@if command -v xhost >/dev/null 2>&1; then xhost +localhost >/dev/null 2>&1 || true; fi
+	@printf '%s\n' \
+		'create_project -force nexys4_gui gui_proj -part xc7a100tcsg324-1' \
+		'add_files [glob ../../generated/nexys4/*.v]' \
+		'add_files -fileset constrs_1 ../../vivado/Nexys4DDR.xdc' \
+		'set_property top Nexys4Top [current_fileset]' \
+		'update_compile_order -fileset sources_1' \
+		'start_gui' \
+		'exit' > build/vivado/open_gui.tcl
+	docker run --rm -it --platform linux/amd64 --mac-address="ba:a5:c4:cc:a0:72" \
+		-e DISPLAY=host.docker.internal:0 \
+		-v "$(PWD)":/work -w /work/build/vivado $(VIVADO_IMAGE) \
+		vivado -mode tcl -source open_gui.tcl -journal gui.jou -log gui.log
