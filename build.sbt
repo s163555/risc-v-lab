@@ -1,18 +1,17 @@
-scalaVersion := "2.12.13"
+scalaVersion := "2.13.12"
 
 scalacOptions ++= Seq(
   "-feature",
   "-language:reflectiveCalls",
+  "-deprecation"
 )
 
-// Chisel 3.5
-addCompilerPlugin("edu.berkeley.cs" % "chisel3-plugin" % "3.5.6" cross CrossVersion.full)
-libraryDependencies += "edu.berkeley.cs" %% "chisel3" % "3.5.6"
-libraryDependencies += "edu.berkeley.cs" %% "chiseltest" % "0.5.6"
-libraryDependencies += "edu.berkeley.cs" % "ip-contributions" % "0.5.1"
+val chiselVersion = "3.6.1"
+
+addCompilerPlugin("edu.berkeley.cs" % "chisel3-plugin" % chiselVersion cross CrossVersion.full)
+libraryDependencies += "edu.berkeley.cs" %% "chisel3" % chiselVersion
+libraryDependencies += "edu.berkeley.cs" %% "chiseltest" % "0.6.2" % "test"
 
 libraryDependencies += "net.fornwall" % "jelf" % "0.9.0"
 
-// There is more than one main class, so `sbt run` has to be told which one to use.
-// The board top level is generated with: sbt "runMain Nexys4Top"
 Compile / mainClass := Some("HelloWorld")

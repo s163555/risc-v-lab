@@ -109,7 +109,7 @@ class Cpu(
   val decJImmediate = Cat(instrReg(31), instrReg(19,12), instrReg(20), instrReg(30,21), 0.U(1.W)).asSInt.pad(32).asUInt
   val decSImmediate = Cat(instrReg(31,25), instrReg(11,7)).asSInt.pad(32).asUInt
 
-  val decSelectedImm = MuxLookup(decOpcode, decImmediate, Seq(
+  val decSelectedImm = MuxLookup(decOpcode, decImmediate)(Seq(
     "b0110111".U -> decUImmediate, // lui
     "b0010111".U -> decUImmediate, // auipc
     "b0100011".U -> decSImmediate // store

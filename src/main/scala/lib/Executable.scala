@@ -38,7 +38,7 @@ object Executable {
   ) {
     val end: BigInt = start + data.length
 
-    def getBytes: Seq[Long] = data.map(_.toLong & 0xff)
+    def getBytes: Seq[Long] = data.map(_.toLong & 0xff).toIndexedSeq
 
     def getWords: Seq[Long] =
       data
