@@ -67,6 +67,10 @@ class SoC(
   val toLeds = cpu.io.bus.addr === ledAddr
   val toUart = (cpu.io.bus.addr >= uartAddr) && (cpu.io.bus.addr < (uartAddr + 8.U))
   val cpuUsingUart = !bootloading && (cpu.io.bus.read || cpu.io.bus.write) && toUart
+  val cpuReadsUart = RegInit(false.B)
+  when(!bootloading && cpu.io.bus.read && toUart) {
+    cpuReadsUart := true.B
+  }
 
   switch(bootState) {
     is(sInit) {
@@ -88,12 +92,13 @@ class SoC(
       }
     }
     is(sPollStatus) {
-      when(!cpuUsingUart) {
+      when(!cpuUsingUart && !cpuReadsUart) {
         bootUartRead := true.B
         bootUartAddr := 4.U
         bootState := sWaitStatus
       }
     }
+
     is(sWaitStatus) {
       when(uart.io.port.rdData(1)) {
         bootUartRead := true.B
