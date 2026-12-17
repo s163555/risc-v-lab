@@ -24,14 +24,14 @@ read_verilog -sv $sources
 read_xdc vivado/Nexys4DDR.xdc
 
 # Fast iteration settings (remove -directive RuntimeOptimized for final course abstract numbers)
-synth_design -top $top -part $part -directive RuntimeOptimized
+synth_design -top $top -part $part
 report_utilization -file $outdir/utilization_synth.rpt
 
-opt_design -directive RuntimeOptimized
-place_design -directive RuntimeOptimized
+opt_design
+place_design
 # skip phys_opt_design during quick iteration; re-enable for final timing closure
 phys_opt_design
-route_design -directive RuntimeOptimized
+route_design
 phys_opt_design
 
 report_utilization -file $outdir/utilization_route.rpt
