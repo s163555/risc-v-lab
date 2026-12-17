@@ -80,13 +80,12 @@ class Cpu(
     }
   }
   val textStartWord = (textStart >> 2).U(30.W)
-  val pc       = RegInit(textStartWord)
-  val nextPc   = WireDefault(pc + 1.U)
-  val flush    = WireDefault(false.B)
-  val busWait  = RegInit(false.B)
+  val pc = RegInit(textStartWord)
+  val nextPc = WireDefault(pc + 1.U)
+  val flush = WireDefault(false.B)
+  val busWait = RegInit(false.B)
   val busStall = WireDefault(false.B)
   val loadStall = WireDefault(false.B)
-  // Fetch 32-bit instruction directly from the 4 unified byte banks
   val instr = imem.read(pc(11, 0))
   val instrReg = RegInit(0x13.U(32.W)) // 0x13 = NOP
   val pcReg    = RegInit(0.U(30.W))
@@ -153,7 +152,7 @@ class Cpu(
   deNext.opcode := decOpcode
   deNext.funct3 := decFunct3
   deNext.funct7 := decFunct7
-  deNext.isEcall := (instrReg === "h73".U)
+  deNext.isEcall := (instrReg === "h00000073".U) || (instrReg === "h00100073".U) // edge-case: ecall or ebreak
   when(!busStall) {
     deReg := Mux(flush || loadStall || io.halted, deNop, deNext)
   }
@@ -203,7 +202,7 @@ class Cpu(
         exWriteBack := true.B
         exResult := Cat(deReg.pc, 0.U(2.W)) + immediate // add upper immediate to pc
       }
-      is("b0000011".U, "b0100011".U) { // load
+      is("b0000011".U, "b0100011".U) { // load and store
         exResult := loadAddr
       }
       is("b1101111".U) { // jal
@@ -218,6 +217,9 @@ class Cpu(
         nextPc := (op1 + immediate)(31,2)
         flush := true.B
       }
+      is("b0001111".U) { // fence
+      }
+
     }
   }
   val emNext = Wire(new EmBundle)
@@ -243,7 +245,7 @@ class Cpu(
   val rawWord = Mux(isPeriph, io.bus.rdData, bankBytes.asUInt)
   val loadWindow = ((rawWord ## rawWord) >> (byteOffset << 3))(31, 0)
 
-  val loadWord = loadWindow(31, 0)
+  val loadWord = loadWindow
   val loadByte = loadWindow(7, 0)
   val loadHalf = loadWindow(15, 0)
 
@@ -279,7 +281,8 @@ class Cpu(
       }
       is("b0100011".U) { // Store
         when(isPeriph) {
-          io.bus.writeRequest(memAddr, emReg.rs2Val)
+          val shiftedWrData = emReg.rs2Val << (byteOffset << 3)
+          io.bus.writeRequest(memAddr, shiftedWrData)
         }.otherwise {
           val numBytes = Mux(emReg.funct3 === "b000".U, 1.U(3.W),
                          Mux(emReg.funct3 === "b001".U, 2.U(3.W), 4.U(3.W)))
