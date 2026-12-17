@@ -39,6 +39,7 @@ class Cpu(
   class EmBundle extends Bundle {
     val rd        = UInt(5.W)
     val aluResult = UInt(32.W)
+    val bankAddrs = Vec(4, UInt(12.W))
     val rs2Val    = UInt(32.W)
     val opcode    = UInt(7.W)
     val funct3    = UInt(3.W)
@@ -168,6 +169,8 @@ class Cpu(
   val bImmediate = deReg.bImmediate
   val jImmediate = deReg.jImmediate
   val loadAddr = op1 + immediate
+  val exWordAddr   = loadAddr(13, 2)
+  val exByteOffset = loadAddr(1, 0)
 
   when(!io.halted && !busStall) {
     switch(opcode) {
@@ -225,6 +228,9 @@ class Cpu(
   val emNext = Wire(new EmBundle)
   emNext.rd := rd
   emNext.aluResult := exResult
+  for (b <- 0 until 4) {
+    emNext.bankAddrs(b) := Mux(b.U < exByteOffset, exWordAddr + 1.U, exWordAddr)
+  }
   emNext.rs2Val := deReg.rs2Val
   emNext.opcode := opcode
   emNext.funct3 := funct3
@@ -238,10 +244,8 @@ class Cpu(
 /*--- Pipeline stage 4: MEMORY --- */
   val memAddr = emReg.aluResult
   val isPeriph = memAddr(31, 28) === "hF".U
-  val memWordAddr = memAddr(31, 2)
   val byteOffset = memAddr(1, 0)
-  val bankWordAddrs = (0 until 4).map(b => Mux(b.U < byteOffset, memWordAddr + 1.U, memWordAddr))
-  val bankBytes = VecInit((0 until 4).map(b => banks(b).read(bankWordAddrs(b)(11, 0))))
+  val bankBytes  = VecInit((0 until 4).map(b => banks(b).read(emReg.bankAddrs(b))))
   val rawWord = Mux(isPeriph, io.bus.rdData, bankBytes.asUInt)
   val loadWindow = ((rawWord ## rawWord) >> (byteOffset << 3))(31, 0)
 
@@ -290,9 +294,8 @@ class Cpu(
           for (b <- 0 until 4) {
             val byteIdx = (b.U - byteOffset)(1, 0)
             when(byteIdx < numBytes) {
-              val wAddr = bankWordAddrs(b)
               bankWrEn(b)   := true.B
-              bankWrAddr(b) := wAddr(11, 0)
+              bankWrAddr(b) := emReg.bankAddrs(b)
               bankWrData(b) := rs2Bytes(byteIdx)
             }
           }

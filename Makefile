@@ -86,11 +86,11 @@ vivado_gui: nexys
 	@printf '%s\n' \
 		'create_project -force nexys4_gui gui_proj -part xc7a100tcsg324-1' \
 		'add_files [glob ../../generated/nexys4/*.v]' \
+		'set_property file_type SystemVerilog [get_files [glob ../../generated/nexys4/*.v]]' \
 		'add_files -fileset constrs_1 ../../vivado/Nexys4DDR.xdc' \
 		'set_property top Nexys4Top [current_fileset]' \
 		'update_compile_order -fileset sources_1' \
-		'start_gui' \
-		'exit' > build/vivado/open_gui.tcl
+		'start_gui' > build/vivado/open_gui.tcl
 	docker run --rm -it --platform linux/amd64 --mac-address="ba:a5:c4:cc:a0:72" \
 		-e DISPLAY=host.docker.internal:0 \
 		-v "$(PWD)":/work -w /work/build/vivado $(VIVADO_IMAGE) \
