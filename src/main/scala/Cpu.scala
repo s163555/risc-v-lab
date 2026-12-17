@@ -116,7 +116,7 @@ class Cpu(
   ))
 
   // nop used on reset and when flushing pc
-  val deNop = 0.U.asTypeOf(new DeBundle)
+  val deNop = WireDefault(0.U.asTypeOf(new DeBundle))
   deNop.opcode := "b0010011".U // addi x0, x0, 0
   val deReg = RegInit(deNop)
   val emNop = 0.U.asTypeOf(new EmBundle)

@@ -72,8 +72,9 @@ class SoC(
     is(sInit) {
       if (hasInitProg) {
         cpu.io.memWrite.valid     := true.B
+        val romAddrWidth = log2Ceil(initRom.length.max(2))
         cpu.io.memWrite.bits.addr := wordCount(11, 0)
-        cpu.io.memWrite.bits.data := initRom(wordCount(11, 0))
+        cpu.io.memWrite.bits.data := initRom(wordCount(romAddrWidth - 1, 0))
         when(wordCount + 1.U === program.length.U) {
           wordCount   := 0.U
           bootloading := false.B

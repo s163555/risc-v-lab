@@ -45,12 +45,11 @@ case class BusMonitor(bus: Bus.RequestPort, clock: Clock) {
         while (!hasRead) clock.step() // wait for read
 
         fork { // fork to handle read while parent thread waits for next read
-          timescope {
-            val addr = bus.addr.peekInt().toInt
-            clock.step()
-            bus.rdData.poke(fun(addr))
-            clock.step()
-          }
+          val addr = bus.addr.peekInt().toInt
+          clock.step()
+          bus.rdData.poke(fun(addr))
+          clock.step()
+          bus.rdData.poke(0.U)
         }
 
         clock.step()

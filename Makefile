@@ -9,7 +9,7 @@ CC = riscv-none-elf
 #CC = riscv64-elf
 
 # Run the test
-test: build/blinkfast.out build/hellofast.out build/blink.out build/hello.out
+test: build/blinkfast.out build/hellofast.out build/blink.out build/hello.out build/echo.out
 	$(MAKE) CC=$(CC) -C tests
 	sbt test
 
@@ -33,11 +33,11 @@ export PROG
 
 nexys: build/$(PROG).out
 	PROG=$(PROG) sbt "runMain Nexys4Top $(PROG)"
-	python3 vivado/check_xdc.py nexys4
+	python3 scripts/check_xdc.py nexys4
 
 basys: build/$(PROG).out
 	PROG=$(PROG) sbt "runMain Basys3Top $(PROG)"
-	python3 vivado/check_xdc.py basys3
+	python3 scripts/check_xdc.py basys3
 
 # Synthesize, place and route, and write a bitstream with Vivado in Docker
 # The image is detected automatically, override with: make bit VIVADO_IMAGE=repo:tag

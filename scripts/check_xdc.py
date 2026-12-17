@@ -30,15 +30,15 @@ BOARDS = {
     },
 }
 
-PORT = re.compile(r"^\s*(input|output|inout)\s+(?:\[\s*(\d+)\s*:\s*(\d+)\s*\]\s*)?(\w+)")
+PORT = re.compile(r"^\s*(?:(input|output|inout)\s+)?(?:\[\s*(\d+)\s*:\s*(\d+)\s*\]\s*)?(\w+)\s*,?\s*$")
 XDC_PORT = re.compile(r"get_ports\s*\{?\s*(\w+(?:\[\d+\])?)\s*\}?")
 XDC_PIN = re.compile(r"PACKAGE_PIN\s+([A-Z]+\d+)")
-
 
 def verilog_ports(path, top):
     """Return {port name: width} of the top module."""
     ports = {}
     in_header = False
+    cur_width = 1
     for line in path.read_text().splitlines():
         if not in_header:
             if re.match(r"^\s*module\s+%s\b" % top, line):
@@ -48,8 +48,10 @@ def verilog_ports(path, top):
             break
         m = PORT.match(line)
         if m:
-            msb, lsb, name = m.group(2), m.group(3), m.group(4)
-            ports[name] = abs(int(msb) - int(lsb)) + 1 if msb is not None else 1
+            direction, msb, lsb, name = m.group(1), m.group(2), m.group(3), m.group(4)
+            if direction is not None:
+                cur_width = abs(int(msb) - int(lsb)) + 1 if msb is not None else 1
+            ports[name] = cur_width
     return ports
 
 

@@ -4,14 +4,17 @@ import lib.Executable
 import lib.peripherals.{MemoryMappedUart, StringStreamer}
 
 object Nexys4Top extends App {
-  // the program the processor runs, assemble it first:
-  //   riscv-none-elf-as -march=rv32i -mabi=ilp32 -o build/blink.out demo/blink.s
   val progName = sys.env.getOrElse("PROG", "blink")
   val program = Executable.from(s"build/$progName.out").getSegment(".text").getWords
 
-  emitVerilog(
+  _root_.circt.stage.ChiselStage.emitSystemVerilogFile(
     new Nexys4Top(100000000, 9600, program = program, useCpu = true),
-    Array("--target-dir", "generated/nexys4")
+    Array("--target-dir", "generated/nexys4"),
+    Array(
+      "-disable-all-randomization",
+      "-strip-debug-info",
+      "-o=generated/nexys4/Nexys4Top.v"
+    )
   )
 }
 

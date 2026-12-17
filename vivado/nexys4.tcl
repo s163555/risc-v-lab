@@ -20,7 +20,7 @@ set sources [glob -nocomplain $srcdir/*.v]
 if { [llength $sources] == 0 } {
     error "no Verilog found in $srcdir, run: sbt \"runMain Nexys4Top\""
 }
-read_verilog $sources
+read_verilog -sv $sources
 read_xdc vivado/Nexys4DDR.xdc
 
 # Fast iteration settings (remove -directive RuntimeOptimized for final course abstract numbers)
