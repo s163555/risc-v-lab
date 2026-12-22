@@ -89,7 +89,7 @@ class Cpu(
   val loadStall = WireDefault(false.B)
   val stall = busStall || loadStall
   val pcReg = RegInit(0.U(30.W))
-  val fetchAddr = Mux(stall, pcReg(11, 0), Mux(flush, nextPc(11, 0), pc(11, 0)))
+  val fetchAddr = Mux(stall, pcReg(10, 0), Mux(flush, nextPc(10, 0), pc(10, 0)))
   val imemData = imem.read(fetchAddr, true.B)
   val resetDone = RegNext(true.B, false.B)
   val instrReg = Mux(resetDone, imemData, 0x13.U(32.W))
@@ -311,10 +311,10 @@ class Cpu(
   }
 
   when(io.memWrite.valid) {
-    imem.write(io.memWrite.bits.addr(11, 0), io.memWrite.bits.data)
+    imem.write(io.memWrite.bits.addr(10, 0), io.memWrite.bits.data)
     for (b <- 0 until 4) {
       bankWrEn(b)   := true.B
-      bankWrAddr(b) := io.memWrite.bits.addr(11, 0)
+      bankWrAddr(b) := io.memWrite.bits.addr(10, 0)
       bankWrData(b) := io.memWrite.bits.data(8 * b + 7, 8 * b)
     }
   }

@@ -4,7 +4,7 @@ li    t1, 1            # the walking one
 li    t5, 0xFFFF       # keep the pattern inside 16 bits
 outer:
 sw    t1, 0(t0)        # show the pattern on the LEDs
-li    t2, 8      # delay counter
+li    t2, 500000       # delay counter
 delay:
 addi  t2, t2, -1
 bne   t2, zero, delay

@@ -96,8 +96,6 @@ vivado_gui: nexys
 		-v "$(PWD)":/work -w /work/build/vivado $(VIVADO_IMAGE) \
 		vivado -mode tcl -source open_gui.tcl -journal gui.jou -log gui.log
 
-OSS_FPGA_IMAGE ?= ghcr.io/hdl/conda/f4pga/xc7/a100t:latest
-
 OSS_DIR ?= $(HOME)/oss-fpga
 XRAY_DB ?= $(OSS_DIR)/nextpnr-xilinx/xilinx/external/prjxray-db/artix7
 
