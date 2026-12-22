@@ -70,9 +70,9 @@ class Cpu(
 
   /*--- Pipeline stage 1: FETCH --- */
   // the program, this is your instruction memory
-  val imem  = Mem(4096, UInt(32.W))
-  val banks = Seq.fill(4)(Mem(4096, UInt(8.W)))
-  val bankWrEn   = WireDefault(VecInit(Seq.fill(4)(false.B)))
+  val imem  = SyncReadMem(2048, UInt(32.W))
+  val banks = Seq.fill(4)(Mem(2048, UInt(8.W)))
+  val bankWrEn = WireDefault(VecInit(Seq.fill(4)(false.B)))
   val bankWrAddr = WireDefault(VecInit(Seq.fill(4)(0.U(12.W))))
   val bankWrData = WireDefault(VecInit(Seq.fill(4)(0.U(8.W))))
   for (b <- 0 until 4) {
@@ -87,12 +87,14 @@ class Cpu(
   val busWait = RegInit(false.B)
   val busStall = WireDefault(false.B)
   val loadStall = WireDefault(false.B)
-  val instr = imem.read(pc(11, 0))
-  val instrReg = RegInit(0x13.U(32.W)) // 0x13 = NOP
-  val pcReg    = RegInit(0.U(30.W))
-  when(!(busStall || loadStall)) {
-    instrReg := Mux(flush, 0x13.U(32.W), instr)
-    pcReg := pc
+  val stall = busStall || loadStall
+  val pcReg = RegInit(0.U(30.W))
+  val fetchAddr = Mux(stall, pcReg(11, 0), Mux(flush, nextPc(11, 0), pc(11, 0)))
+  val imemData = imem.read(fetchAddr, true.B)
+  val resetDone = RegNext(true.B, false.B)
+  val instrReg = Mux(resetDone, imemData, 0x13.U(32.W))
+  when(!stall) {
+    pcReg := Mux(flush, nextPc, pc)
   }
   /*--- Pipeline stage 2: DECODE --- */
   // the register file
@@ -316,7 +318,8 @@ class Cpu(
       bankWrData(b) := io.memWrite.bits.data(8 * b + 7, 8 * b)
     }
   }
-  pc := Mux(busStall || loadStall, pc, nextPc)
+  pc := Mux(stall, pc, Mux(flush, nextPc + 1.U, nextPc))
+
   io.dbgRegs := regs
 
 }

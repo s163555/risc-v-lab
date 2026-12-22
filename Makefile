@@ -95,3 +95,32 @@ vivado_gui: nexys
 		-e DISPLAY=host.docker.internal:0 \
 		-v "$(PWD)":/work -w /work/build/vivado $(VIVADO_IMAGE) \
 		vivado -mode tcl -source open_gui.tcl -journal gui.jou -log gui.log
+
+OSS_FPGA_IMAGE ?= ghcr.io/hdl/conda/f4pga/xc7/a100t:latest
+
+OSS_DIR ?= $(HOME)/oss-fpga
+XRAY_DB ?= $(OSS_DIR)/nextpnr-xilinx/xilinx/external/prjxray-db/artix7
+
+nexys_oss: nexys
+	@mkdir -p build/vivado build/oss
+	sv2v generated/nexys4/*.v > build/oss/Nexys4Top_v2005.v
+	yosys -l build/oss/yosys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
+	$(OSS_DIR)/nextpnr-xilinx/build/nextpnr-xilinx \
+		--chipdb $(OSS_DIR)/chipdb/xc7a100t.bin \
+		--xdc vivado/Nexys4DDR_nextpnr.xdc \
+		--json build/oss/Nexys4Top.json \
+		--fasm build/oss/Nexys4Top.fasm \
+		--log build/oss/nextpnr.log \
+		--placer heap \
+		--router router2 \
+		--freq 100 \
+		--timing-allow-fail
+	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/fasm2frames \
+		--part xc7a100tcsg324-1 \
+		--db-root $(XRAY_DB) \
+		build/oss/Nexys4Top.fasm > build/oss/Nexys4Top.frames
+	$(OSS_DIR)/prjxray/build/tools/xc7frames2bit \
+		--part_file $(XRAY_DB)/xc7a100tcsg324-1/part.yaml \
+		--part_name xc7a100tcsg324-1 \
+		--frm_file build/oss/Nexys4Top.frames \
+		--output_file build/vivado/Nexys4Top.bit
