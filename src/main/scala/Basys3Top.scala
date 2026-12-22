@@ -4,14 +4,17 @@ import lib.Executable
 import lib.peripherals.{MemoryMappedUart, StringStreamer}
 
 object Basys3Top extends App {
-  // the program the processor runs, assemble it first:
-  //   riscv-none-elf-as -march=rv32i -mabi=ilp32 -o build/blink.out demo/blink.s
   val progName = sys.env.getOrElse("PROG", "blink")
   val program = Executable.from(s"build/$progName.out").getSegment(".text").getWords
 
-  emitVerilog(
+  _root_.circt.stage.ChiselStage.emitSystemVerilogFile(
     new Basys3Top(100000000, 9600, program = program, useCpu = true),
-    Array("--target-dir", "generated/basys3")
+    Array("--target-dir", "generated/basys3"),
+    Array(
+      "-disable-all-randomization",
+      "-strip-debug-info",
+      "-o=generated/basys3/Basys3Top.v"
+    )
   )
 }
 

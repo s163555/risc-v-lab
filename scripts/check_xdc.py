@@ -20,12 +20,12 @@ ROOT = Path(__file__).resolve().parent.parent
 BOARDS = {
     "nexys4": {
         "verilog": ROOT / "generated" / "nexys4" / "Nexys4Top.v",
-        "xdc": ROOT / "vivado" / "Nexys4DDR.xdc",
+        "xdc": ROOT / "synthesis" / "Nexys4DDR.xdc",
         "top": "Nexys4Top",
     },
     "basys3": {
         "verilog": ROOT / "generated" / "basys3" / "Basys3Top.v",
-        "xdc": ROOT / "vivado" / "Basys3.xdc",
+        "xdc": ROOT / "synthesis" / "Basys3.xdc",
         "top": "Basys3Top",
     },
 }

@@ -105,7 +105,7 @@ nexys_oss: nexys
 	yosys -l build/oss/yosys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
 	$(OSS_DIR)/nextpnr-xilinx/build/nextpnr-xilinx \
 		--chipdb $(OSS_DIR)/chipdb/xc7a100t.bin \
-		--xdc vivado/Nexys4DDR_nextpnr.xdc \
+		--xdc synthesis/Nexys4DDR_nextpnr.xdc \
 		--json build/oss/Nexys4Top.json \
 		--fasm build/oss/Nexys4Top.fasm \
 		--log build/oss/nextpnr.log \
@@ -122,3 +122,27 @@ nexys_oss: nexys
 		--part_name xc7a100tcsg324-1 \
 		--frm_file build/oss/Nexys4Top.frames \
 		--output_file build/vivado/Nexys4Top.bit
+
+basys_oss: basys
+	@mkdir -p build/vivado build/oss
+	sv2v generated/basys3/*.v > build/oss/Basys3Top_v2005.v
+	yosys -l build/oss/yosys_basys.log -p "read_verilog build/oss/Basys3Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Basys3Top; delete t:\$$scopeinfo; write_json build/oss/Basys3Top.json"
+	$(OSS_DIR)/nextpnr-xilinx/build/nextpnr-xilinx \
+		--chipdb $(OSS_DIR)/chipdb/xc7a35t.bin \
+		--xdc synthesis/Basys3_nextpnr.xdc \
+		--json build/oss/Basys3Top.json \
+		--fasm build/oss/Basys3Top.fasm \
+		--log build/oss/nextpnr_basys.log \
+		--placer heap \
+		--router router1 \
+		--freq 100 \
+		--timing-allow-fail
+	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/fasm2frames \
+		--part xc7a35tcpg236-1 \
+		--db-root $(XRAY_DB) \
+		build/oss/Basys3Top.fasm > build/oss/Basys3Top.frames
+	$(OSS_DIR)/prjxray/build/tools/xc7frames2bit \
+		--part_file $(XRAY_DB)/xc7a35tcpg236-1/part.yaml \
+		--part_name xc7a35tcpg236-1 \
+		--frm_file build/oss/Basys3Top.frames \
+		--output_file build/vivado/Basys3Top.bit
