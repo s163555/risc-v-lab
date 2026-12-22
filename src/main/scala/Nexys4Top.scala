@@ -92,7 +92,7 @@ class Nexys4Top(
       io.uartTx := soc.io.uartTx
       soc.io.uartRx := io.uartRx
     } else {
-      val stringStreamer = StringStreamer(s"Hello from the Nexys4DDR at $freq Hz\n")
+      val stringStreamer = StringStreamer(s"Hello from the Nexys4DDR at $freq Hz\r\n")
       val mmUart = MemoryMappedUart(freq, baud, txBufferDepth = 8, rxBufferDepth = 8)
       stringStreamer.io.port <> mmUart.io.port
       io.uartTx := mmUart.io.pins.tx
