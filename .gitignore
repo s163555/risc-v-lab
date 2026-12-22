@@ -32,3 +32,4 @@ __pycache__/
 .DS_Store
 
 tight_setup_hold_pins.txt
+risc-v-lab.code-workspace
