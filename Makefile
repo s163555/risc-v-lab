@@ -78,7 +78,7 @@ upload: build/$(PROG).out
 	CC=$(CC) python3 scripts/upload.py build/$(PROG).out $(PORT) $(BAUD)
 
 # Open Vivado GUI on macOS with all outputs contained inside build/vivado/
-vivado_gui: nexys
+nexys_vivado_gui: nexys
 	@mkdir -p build/vivado
 	@command -v docker >/dev/null || { echo "ERROR: docker not found."; exit 1; }
 	@test -n "$(VIVADO_IMAGE)" || { echo "ERROR: no Vivado image found."; exit 1; }
@@ -87,14 +87,32 @@ vivado_gui: nexys
 		'create_project -force nexys4_gui gui_proj -part xc7a100tcsg324-1' \
 		'add_files [glob ../../generated/nexys4/*.v]' \
 		'set_property file_type SystemVerilog [get_files [glob ../../generated/nexys4/*.v]]' \
-		'add_files -fileset constrs_1 ../../vivado/Nexys4DDR.xdc' \
+		'add_files -fileset constrs_1 ../../synthesis/Nexys4DDR.xdc' \
 		'set_property top Nexys4Top [current_fileset]' \
 		'update_compile_order -fileset sources_1' \
-		'start_gui' > build/vivado/open_gui.tcl
+		'start_gui' > build/vivado/nexys_open_gui.tcl
 	docker run --rm -it --platform linux/amd64 --mac-address="ba:a5:c4:cc:a0:72" \
 		-e DISPLAY=host.docker.internal:0 \
 		-v "$(PWD)":/work -w /work/build/vivado $(VIVADO_IMAGE) \
-		vivado -mode tcl -source open_gui.tcl -journal gui.jou -log gui.log
+		vivado -mode tcl -source nexys_open_gui.tcl -journal nexys_gui.jou -log nexys_gui.log
+
+basys_vivado_gui: basys
+	@mkdir -p build/vivado
+	@command -v docker >/dev/null || { echo "ERROR: docker not found."; exit 1; }
+	@test -n "$(VIVADO_IMAGE)" || { echo "ERROR: no Vivado image found."; exit 1; }
+	@if command -v xhost >/dev/null 2>&1; then xhost +localhost >/dev/null 2>&1 || true; fi
+	@printf '%s\n' \
+		'create_project -force basys3_gui gui_proj_basys3 -part xc7a35tcpg236-1' \
+		'add_files [glob ../../generated/basys3/*.v]' \
+		'set_property file_type SystemVerilog [get_files [glob ../../generated/basys3/*.v]]' \
+		'add_files -fileset constrs_1 ../../synthesis/Basys3.xdc' \
+		'set_property top Basys3Top [current_fileset]' \
+		'update_compile_order -fileset sources_1' \
+		'start_gui' > build/vivado/basys_open_gui.tcl
+	docker run --rm -it --platform linux/amd64 --mac-address="ba:a5:c4:cc:a0:72" \
+		-e DISPLAY=host.docker.internal:0 \
+		-v "$(PWD)":/work -w /work/build/vivado $(VIVADO_IMAGE) \
+		vivado -mode tcl -source basys_open_gui.tcl -journal basys_gui.jou -log basys_gui.log
 
 OSS_DIR ?= $(HOME)/oss-fpga
 XRAY_DB ?= $(OSS_DIR)/nextpnr-xilinx/xilinx/external/prjxray-db/artix7
