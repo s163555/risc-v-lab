@@ -70,8 +70,8 @@ class Cpu(
 
   /*--- Pipeline stage 1: FETCH --- */
   // the program, this is your instruction memory
-  val imem  = SyncReadMem(2048, UInt(32.W))
-  val banks = Seq.fill(4)(Mem(2048, UInt(8.W)))
+  val imem  = SyncReadMem(4096, UInt(32.W))
+  val banks = Seq.fill(4)(Mem(4096, UInt(8.W)))
   val bankWrEn = WireDefault(VecInit(Seq.fill(4)(false.B)))
   val bankWrAddr = WireDefault(VecInit(Seq.fill(4)(0.U(12.W))))
   val bankWrData = WireDefault(VecInit(Seq.fill(4)(0.U(8.W))))
