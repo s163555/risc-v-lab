@@ -25,7 +25,7 @@ elif command -v apt-get >/dev/null 2>&1; then
   fi
 fi
 
-# 1. Clone and build openXC7 Project X-Ray + Artix-7 database
+# 1. Clone and build openXC7 Project X-Ray database
 [ -d prjxray ] || git clone --recursive "https://github.com/openXC7/prjxray.git"
 [ -d prjxray-db ] || git clone "https://github.com/openXC7/prjxray-db.git"
 
@@ -41,8 +41,7 @@ python3 -m venv "$OSS_DIR/venv"
 "$OSS_DIR/venv/bin/pip" install --no-build-isolation -e "$OSS_DIR/prjxray"
 (cd "$OSS_DIR/prjxray" && "$OSS_DIR/venv/bin/pip" install -r requirements.txt)
 
-# 3. Clone and build openXC7 nextpnr (himbaechel-xilinx) natively
-# Note: xc7a50t covers both xc7a50t and xc7a35tcpg236-1 (Basys 3)
+# 3. Clone and build openXC7 nextpnr
 [ -d nextpnr ] || git clone --recursive "https://github.com/openXC7/nextpnr.git"
 
 sed -i.bak 's/ system//g' nextpnr/CMakeLists.txt nextpnr/bba/CMakeLists.txt
