@@ -3,12 +3,48 @@ import chisel3.util._
 import lib.Executable
 import lib.peripherals.{MemoryMappedUart, StringStreamer}
 
+class PLLE2_BASE(
+    clkInPeriodNs: Double = 10.0,
+    clkFbMult: Int = 8,
+    clkOut0Divide: Int = 16 // CLKOUT0 = 800 MHz / 16 = 50 MHz
+) extends BlackBox(
+      Map(
+        "BANDWIDTH"          -> "OPTIMIZED",
+        "CLKFBOUT_MULT"      -> clkFbMult,
+        "CLKFBOUT_PHASE"     -> 0.0,
+        "CLKIN1_PERIOD"      -> clkInPeriodNs,
+        "CLKOUT0_DIVIDE"     -> clkOut0Divide,
+        "CLKOUT0_DUTY_CYCLE" -> 0.5,
+        "CLKOUT0_PHASE"      -> 0.0,
+        "DIVCLK_DIVIDE"      -> 1,
+        "REF_JITTER1"        -> 0.01,
+        "STARTUP_WAIT"       -> "FALSE"
+      )
+    ) {
+  val io = IO(new Bundle {
+    val CLKIN1   = Input(Clock())
+    val CLKFBIN  = Input(Clock())
+    val RST      = Input(Bool())
+    val PWRDWN   = Input(Bool())
+    val CLKOUT0  = Output(Clock())
+    val CLKFBOUT = Output(Clock())
+    val LOCKED   = Output(Bool())
+  })
+}
+
+class BUFG extends BlackBox {
+  val io = IO(new Bundle {
+    val I = Input(Clock())
+    val O = Output(Clock())
+  })
+}
+
 object Basys3Top extends App {
   val progName = sys.env.getOrElse("PROG", "blink")
   val program = Executable.from(s"build/$progName.out").getSegment(".text").getWords
 
   _root_.circt.stage.ChiselStage.emitSystemVerilogFile(
-    new Basys3Top(100000000, 9600, program = program, useCpu = true),
+    new Basys3Top(program = program, useCpu = true),
     Array("--target-dir", "generated/basys3"),
     Array(
       "-disable-all-randomization",
@@ -18,29 +54,9 @@ object Basys3Top extends App {
   )
 }
 
-/** Board bring-up ("blinking LED") top level for the Digilent Basys3
-  *
-  * Pin assignments live in `vivado/Basys3.xdc`, which uses the exact port names of this
-  * module (`clock`, `reset`, `io_led`, `io_sw`, ...). Keep the two in sync.
-  *
-  * What it exercises:
-  *  - `io_led(7, 0)`  rotating heartbeat, proves clock, reset and the power-on reset below
-  *  - `io_led(15, 8)` mirrors `io_sw(15, 8)`, proves the board inputs
-  *  - `io_uartTx`     streams a string once, proves the UART pins and the baud rate
-  *
-  * Chisel 3.5 initializes registers only while `reset` is asserted (see the generated Verilog:
-  * `if (reset) q <= init`). On the FPGA nothing asserts reset after configuration, so a
-  * power-on reset is generated here. `reset` itself is wired to the center button (BTNC),
-  * which allows a manual reset at any time.
-  *
-  * @param freq       clock frequency in Hz (100 MHz on the Basys3)
-  * @param baud       baud rate of the UART
-  * @param porCycles  number of cycles the power-on reset is asserted
-  * @param blinkBits  log2 of the heartbeat divider, 24 is about 6 Hz at 100 MHz
-  */
 class Basys3Top(
-    freq: Int,
-    baud: Int,
+    freq: Int = SoC.CpuFrequency,
+    baud: Int = 9600,
     porCycles: Int = 1 << 16,
     blinkBits: Int = 24,
     program: Seq[Long] = Seq(0x13L),
@@ -48,6 +64,9 @@ class Basys3Top(
 ) extends Module {
   require(porCycles > 0, "porCycles must be positive")
   require(blinkBits >= 1 && blinkBits <= 31, "blinkBits must be in 1 to 31")
+
+  val vcoFreq = 800000000
+  require(vcoFreq % freq == 0, s"PLL VCO ($vcoFreq Hz) must be divisible by freq ($freq Hz)")
 
   val io = IO(new Bundle {
 
@@ -74,38 +93,47 @@ class Basys3Top(
     val uartRx = Input(Bool())
   })
 
-  // power-on reset generator, this counter starts at 0 after configuration
-  val porCounter = RegInit(0.U(32.W))
-  val porDone = porCounter >= porCycles.U
-  when(!porDone) {
-    porCounter := porCounter + 1.U
-  }
+    val pll = Module(new PLLE2_BASE(clkOut0Divide = vcoFreq / freq))
+    pll.io.CLKIN1  := clock
+    pll.io.CLKFBIN := pll.io.CLKFBOUT
+    pll.io.RST     := false.B // Never drop PLL lock on BTNC press
+    pll.io.PWRDWN  := false.B
 
-  // everything below is held in reset until the power-on reset is done
-  val sysReset = reset.asBool || !porDone
+    val bufg = Module(new BUFG)
+    bufg.io.I := pll.io.CLKOUT0
 
-  withReset(sysReset) {
-    if (useCpu) {
-      // the processor drives the LEDs and the UART through the bus
-      val soc = Module(new SoC(program, freq, baud))
-      io.led := soc.io.led
-      io.uartTx := soc.io.uartTx
-      soc.io.uartRx := io.uartRx
-    } else {
-      val stringStreamer = StringStreamer(s"Hello from the Basys3 at $freq Hz\n")
-      val mmUart = MemoryMappedUart(freq, baud, txBufferDepth = 8, rxBufferDepth = 8)
-      stringStreamer.io.port <> mmUart.io.port
-      io.uartTx := mmUart.io.pins.tx
-      mmUart.io.pins.rx := io.uartRx
+    withClockAndReset(bufg.io.O, reset.asBool || !pll.io.LOCKED) {
+      val porCounter = RegInit(0.U(32.W))
+      val porDone = porCounter >= porCycles.U
+      when(!porDone) {
+        porCounter := porCounter + 1.U
+      }
 
-      // rotating heartbeat on the lower 8 LEDs
-      val divider = Counter(1 << blinkBits)
-      val heartbeat = RegInit(1.U(8.W))
-      when(divider.inc()) { heartbeat := heartbeat.rotateLeft(1) }
-      io.led := io.sw(15, 8) ## heartbeat
+      val sysReset = reset.asBool || !pll.io.LOCKED || !porDone
+
+    withReset(sysReset) {
+      if (useCpu) {
+        // the processor drives the LEDs and the UART through the bus
+        val soc = Module(new SoC(program, freq, baud))
+        io.led := soc.io.led
+        io.uartTx := soc.io.uartTx
+        soc.io.uartRx := io.uartRx
+      } else {
+        val stringStreamer = StringStreamer(s"Hello from the Basys3 at $freq Hz\n")
+        val mmUart = MemoryMappedUart(freq, baud, txBufferDepth = 8, rxBufferDepth = 8)
+        stringStreamer.io.port <> mmUart.io.port
+        io.uartTx := mmUart.io.pins.tx
+        mmUart.io.pins.rx := io.uartRx
+
+        // rotating heartbeat on the lower 8 LEDs
+        val divider = Counter(1 << blinkBits)
+        val heartbeat = RegInit(1.U(8.W))
+        when(divider.inc()) { heartbeat := heartbeat.rotateLeft(1) }
+        io.led := io.sw(15, 8) ## heartbeat
+      }
+
+      io.seg := "b1111_1111".U
+      io.an := "b1111_1111".U
     }
-
-    io.seg := "b1111_1111".U
-    io.an := "b1111_1111".U
   }
 }

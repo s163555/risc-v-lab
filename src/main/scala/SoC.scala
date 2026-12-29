@@ -13,9 +13,15 @@ import lib.peripherals.{MemoryMappedLeds, MemoryMappedUart}
   * @param baud     baud rate of the UART
   * @param ledCount how many LEDs the board has, 16 on both the Nexys 4 DDR and the Basys 3
   */
+
+object SoC {
+  val BoardClockFrequency: Int = 100000000
+  val CpuFrequency: Int = 50000000
+}
+
 class SoC(
     program: Seq[Long],
-    freq: Int = 100000000,
+    freq: Int = SoC.CpuFrequency,
     baud: Int = 9600,
     ledCount: Int = 16
     ) extends Module {
