@@ -121,15 +121,15 @@ NEXTPNR ?= $(OSS_DIR)/install/bin/nextpnr-himbaechel
 nexys_oss: nexys
 	@mkdir -p build/vivado build/oss
 	sv2v generated/nexys4/*.v > build/oss/Nexys4Top_v2005.v
-	yosys -l build/oss/nexys_yosys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
+	yosys -l build/oss/nexys_yosys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -dff -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
 	$(NEXTPNR) \
 		--device xc7a100tcsg324-1 \
 		-o xdc=synthesis/Nexys4DDR_nextpnr.xdc \
 		--json build/oss/Nexys4Top.json \
 		-o fasm=build/oss/Nexys4Top.fasm \
-		--log build/oss/nyxys_nextpnr.log \
+		--log build/oss/nexys_nextpnr.log \
 		--router router2 \
-		--freq 100 \
+		--freq 50 \
 		--timing-allow-fail
 	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/python3 $(OSS_DIR)/prjxray/utils/fasm2frames.py \
 		--part xc7a100tcsg324-1 \
