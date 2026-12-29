@@ -1,4 +1,7 @@
 .text
+.globl _start
+
+_start:
 li    t0, 0xF0001000   # address of the LED register
 li    t1, 1            # the walking one
 li    t5, 0xFFFF       # keep the pattern inside 16 bits

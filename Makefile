@@ -9,7 +9,7 @@ CC = riscv-none-elf
 #CC = riscv64-elf
 
 # Run the test
-test: build/blinkfast.out build/hellofast.out build/blink.out build/hello.out build/echo.out
+test: build/blinkfast.out build/hellofast.out build/blink.out build/hello.out build/echo.out build/echoline.out
 	$(MAKE) CC=$(CC) -C tests
 	sbt test
 
@@ -121,13 +121,13 @@ NEXTPNR ?= $(OSS_DIR)/install/bin/nextpnr-himbaechel
 nexys_oss: nexys
 	@mkdir -p build/vivado build/oss
 	sv2v generated/nexys4/*.v > build/oss/Nexys4Top_v2005.v
-	yosys -l build/oss/yosys_nexys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
+	yosys -l build/oss/nexys_yosys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
 	$(NEXTPNR) \
 		--device xc7a100tcsg324-1 \
 		-o xdc=synthesis/Nexys4DDR_nextpnr.xdc \
 		--json build/oss/Nexys4Top.json \
 		-o fasm=build/oss/Nexys4Top.fasm \
-		--log build/oss/nextpnr_nexys.log \
+		--log build/oss/nyxys_nextpnr.log \
 		--router router2 \
 		--freq 100 \
 		--timing-allow-fail
@@ -144,14 +144,14 @@ nexys_oss: nexys
 basys_oss: basys
 	@mkdir -p build/vivado build/oss
 	sv2v generated/basys3/*.v > build/oss/Basys3Top_v2005.v
-	yosys -l build/oss/yosys_basys.log -p "read_verilog build/oss/Basys3Top_v2005.v; synth_xilinx -flatten -abc9 -dff -arch xc7 -top Basys3Top; delete t:\$$scopeinfo; write_json build/oss/Basys3Top.json"
+	yosys -l build/oss/basys_yosys.log -p "read_verilog build/oss/Basys3Top_v2005.v; synth_xilinx -flatten -abc9 -dff -arch xc7 -top Basys3Top; delete t:\$$scopeinfo; write_json build/oss/Basys3Top.json"
 	$(NEXTPNR) \
 		--device xc7a35tcpg236-1 \
 		-o xdc=synthesis/Basys3_nextpnr.xdc \
 		-o bram-place=force \
 		--json build/oss/Basys3Top.json \
 		-o fasm=build/oss/Basys3Top.fasm \
-		--log build/oss/nextpnr_basys.log \
+		--log build/oss/basys_nextpnr.log \
 		--router router2 \
 		--tmg-ripup \
 		--placer-heap-alpha 0.25 \
