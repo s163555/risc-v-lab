@@ -32,11 +32,11 @@ PROG ?= blink
 export PROG
 
 nexys: build/$(PROG).out
-	PROG=$(PROG) sbt "runMain Nexys4Top $(PROG)"
+	PROG=$(PROG) sbt "runMain cpu.Nexys4Top $(PROG)"
 	python3 scripts/check_xdc.py nexys4
 
 basys: build/$(PROG).out
-	PROG=$(PROG) sbt "runMain Basys3Top $(PROG)"
+	PROG=$(PROG) sbt "runMain cpu.Basys3Top $(PROG)"
 	python3 scripts/check_xdc.py basys3
 
 # Synthesize, place and route, and write a bitstream with Vivado in Docker

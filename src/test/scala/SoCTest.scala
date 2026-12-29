@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import lib.Executable
 
-/** Checks the path from the Cpu, over io.bus, into MemoryMappedLeds and out to the pins.
+/** Checks the path from the cpu, over io.bus, into MemoryMappedLeds and out to the pins.
   *
   * It uses build/blinkfast.out, which is demo/blink.s with a delay of 8 instead of
   * 1000000, so the whole walk can be simulated in a few hundred cycles.
@@ -17,7 +17,7 @@ class SoCTest extends AnyFlatSpec with ChiselScalatestTester {
   behavior of "SoC"
 
   it should "write the LED register over the bus" in {
-    test(new SoC(words("blinkfast"))) { dut =>
+    test(new cpu.SoC(words("blinkfast"))) { dut =>
       dut.clock.setTimeout(0)
       dut.clock.step(words("blinkfast").length + 10)
       // the first sw in the program writes 1, so LED0 must be on
@@ -26,7 +26,7 @@ class SoCTest extends AnyFlatSpec with ChiselScalatestTester {
   }
 
   it should "walk a one across the LEDs" in {
-    test(new SoC(words("blinkfast"))) { dut =>
+    test(new cpu.SoC(words("blinkfast"))) { dut =>
       dut.clock.setTimeout(0)
 
       val seen = scala.collection.mutable.Set[BigInt]()
@@ -44,7 +44,7 @@ class SoCTest extends AnyFlatSpec with ChiselScalatestTester {
     }
   }
   it should "send the characters of hello over the UART" in {
-    test(new SoC(words("hellofast"), baud = 115200)) { dut =>
+    test(new cpu.SoC(words("hellofast"), baud = 115200)) { dut =>
       dut.clock.setTimeout(0)
       dut.io.uartRx.poke(true.B)
 
@@ -66,7 +66,7 @@ class SoCTest extends AnyFlatSpec with ChiselScalatestTester {
   }
   it should "print the full hello string over the UART" in {
   // 96 kHz / 9600 baud = 10 cycles per bit (fast simulation, exact integer ratio)
-  test(new SoC(words("hello"), freq = 96000, baud = 9600)) { dut =>
+  test(new cpu.SoC(words("hello"), freq = 96000, baud = 9600)) { dut =>
     dut.clock.setTimeout(0)
     dut.io.uartRx.poke(true.B)
 

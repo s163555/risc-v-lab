@@ -23,7 +23,7 @@ import java.nio.file.{Files, Paths}
   *   make test                     # compiles the programs and runs everything
   *   sbt "testOnly CpuTest"        # only this one, faster while you work
   */
-class CpuTest extends AnyFlatSpec with ChiselScalatestTester {
+class CoreTest extends AnyFlatSpec with ChiselScalatestTester {
 
   val suites = Seq("simple", "ripes", "riscv-tests")
 
@@ -85,7 +85,7 @@ class CpuTest extends AnyFlatSpec with ChiselScalatestTester {
     val dStart    = loadDataStart(suite, name)
 
     test(
-      new Cpu(
+      new cpu.Core(
         program   = Seq.empty,
         textStart = tStart,
         preload   = false

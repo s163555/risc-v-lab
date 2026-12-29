@@ -1,3 +1,5 @@
+package cpu
+
 import chisel3._
 import chisel3.util._
 import lib.Bus
@@ -11,7 +13,7 @@ import lib.Bus
   *
   * @param program the instructions of the program to run
   */
-class Cpu(
+class Core(
   program: Seq[Long],
   data: Seq[Long] = Seq.empty,
   dataStart: Long = 0L,

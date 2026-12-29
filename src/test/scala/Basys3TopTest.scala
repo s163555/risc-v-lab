@@ -12,7 +12,7 @@ class Basys3TopTest extends AnyFlatSpec with ChiselScalatestTester {
   val blinkBits = 3
 
   it should "mirror the switches to the upper LEDs" in {
-    test(new Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
+    test(new cpu.Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.sw.poke(0xabcd.U)
 
       // the switch mirror is combinational, it works already during the power-on reset
@@ -21,7 +21,7 @@ class Basys3TopTest extends AnyFlatSpec with ChiselScalatestTester {
   }
 
   it should "blink the heartbeat after the power-on reset" in {
-    test(new Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
+    test(new cpu.Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.sw.poke(0xabcd.U)
 
       // held at its init value of 1 while the power-on reset is asserted
@@ -35,14 +35,14 @@ class Basys3TopTest extends AnyFlatSpec with ChiselScalatestTester {
   }
 
   it should "blank the seven segment display" in {
-    test(new Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
+    test(new cpu.Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.seg.expect(0xff.U)
       dut.io.an.expect(0x0f.U)
     }
   }
 
   it should "start sending on the UART after the power-on reset" in {
-    test(new Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
+    test(new cpu.Basys3Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.uartRx.poke(true.B)
 
       // idle line is high

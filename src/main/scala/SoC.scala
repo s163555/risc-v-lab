@@ -1,3 +1,5 @@
+package cpu
+
 import chisel3._
 import chisel3.util._
 
@@ -59,7 +61,7 @@ class SoC(
 
   // preload = false: on the FPGA there is no elf file, the RAM simply starts empty
   val cpu = withReset(reset.asBool || bootloading) {
-    Module(new Cpu(program, preload = false))
+    Module(new Core(program, preload = false))
   }
   val leds = Module(new MemoryMappedLeds(ledCount))
 	val uart = MemoryMappedUart(freq, baud, txBufferDepth = 8, rxBufferDepth = 8)
