@@ -1,5 +1,6 @@
 import chisel3._
 import chiseltest._
+import lib.fpga._
 import org.scalatest.flatspec.AnyFlatSpec
 
 class Nexys4TopTest extends AnyFlatSpec with ChiselScalatestTester {
@@ -11,7 +12,7 @@ class Nexys4TopTest extends AnyFlatSpec with ChiselScalatestTester {
   val blinkBits = 3
 
   it should "mirror the switches to the upper LEDs" in {
-    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits)) { dut =>
+    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.sw.poke(0xabcd.U)
 
       // the switch mirror is combinational, it works already during the power-on reset
@@ -20,7 +21,7 @@ class Nexys4TopTest extends AnyFlatSpec with ChiselScalatestTester {
   }
 
   it should "blink the heartbeat after the power-on reset" in {
-    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits)) { dut =>
+    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.sw.poke(0xabcd.U)
 
       // held at its init value of 1 while the power-on reset is asserted
@@ -34,14 +35,14 @@ class Nexys4TopTest extends AnyFlatSpec with ChiselScalatestTester {
   }
 
   it should "blank the seven segment display" in {
-    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits)) { dut =>
+    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.seg.expect(0xff.U)
       dut.io.an.expect(0xff.U)
     }
   }
 
   it should "start sending on the UART after the power-on reset" in {
-    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits)) { dut =>
+    test(new Nexys4Top(100000000, 115200, porCycles, blinkBits, clockSource = Some(DirectClockSource))) { dut =>
       dut.io.uartRx.poke(true.B)
 
       // idle line is high
