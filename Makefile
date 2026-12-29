@@ -115,26 +115,26 @@ basys_vivado_gui: basys
 		vivado -mode tcl -source basys_open_gui.tcl -journal basys_gui.jou -log basys_gui.log
 
 OSS_DIR ?= $(HOME)/oss-fpga
-XRAY_DB ?= $(OSS_DIR)/nextpnr-xilinx/xilinx/external/prjxray-db/artix7
+XRAY_DB ?= $(OSS_DIR)/prjxray-db/artix7
+NEXTPNR ?= $(OSS_DIR)/install/bin/nextpnr-himbaechel
 
 nexys_oss: nexys
 	@mkdir -p build/vivado build/oss
 	sv2v generated/nexys4/*.v > build/oss/Nexys4Top_v2005.v
-	yosys -l build/oss/yosys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
-	$(OSS_DIR)/nextpnr-xilinx/build/nextpnr-xilinx \
-		--chipdb $(OSS_DIR)/chipdb/xc7a100t.bin \
-		--xdc synthesis/Nexys4DDR_nextpnr.xdc \
+	yosys -l build/oss/yosys_nexys.log -p "read_verilog build/oss/Nexys4Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Nexys4Top; delete t:\$$scopeinfo; write_json build/oss/Nexys4Top.json"
+	$(NEXTPNR) \
+		--device xc7a100tcsg324-1 \
+		-o xdc=synthesis/Nexys4DDR_nextpnr.xdc \
 		--json build/oss/Nexys4Top.json \
-		--fasm build/oss/Nexys4Top.fasm \
-		--log build/oss/nextpnr.log \
-		--placer heap \
+		-o fasm=build/oss/Nexys4Top.fasm \
+		--log build/oss/nextpnr_nexys.log \
 		--router router2 \
 		--freq 100 \
 		--timing-allow-fail
-	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/fasm2frames \
+	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/python3 $(OSS_DIR)/prjxray/utils/fasm2frames.py \
 		--part xc7a100tcsg324-1 \
 		--db-root $(XRAY_DB) \
-		build/oss/Nexys4Top.fasm > build/oss/Nexys4Top.frames
+		build/oss/Nexys4Top.fasm build/oss/Nexys4Top.frames
 	$(OSS_DIR)/prjxray/build/tools/xc7frames2bit \
 		--part_file $(XRAY_DB)/xc7a100tcsg324-1/part.yaml \
 		--part_name xc7a100tcsg324-1 \
@@ -144,21 +144,24 @@ nexys_oss: nexys
 basys_oss: basys
 	@mkdir -p build/vivado build/oss
 	sv2v generated/basys3/*.v > build/oss/Basys3Top_v2005.v
-	yosys -l build/oss/yosys_basys.log -p "read_verilog build/oss/Basys3Top_v2005.v; synth_xilinx -flatten -abc9 -nodram -arch xc7 -top Basys3Top; delete t:\$$scopeinfo; write_json build/oss/Basys3Top.json"
-	$(OSS_DIR)/nextpnr-xilinx/build/nextpnr-xilinx \
-		--chipdb $(OSS_DIR)/chipdb/xc7a35t.bin \
-		--xdc synthesis/Basys3_nextpnr.xdc \
+	yosys -l build/oss/yosys_basys.log -p "read_verilog build/oss/Basys3Top_v2005.v; synth_xilinx -flatten -abc9 -dff -arch xc7 -top Basys3Top; delete t:\$$scopeinfo; write_json build/oss/Basys3Top.json"
+	$(NEXTPNR) \
+		--device xc7a35tcpg236-1 \
+		-o xdc=synthesis/Basys3_nextpnr.xdc \
+		-o bram-place=force \
 		--json build/oss/Basys3Top.json \
-		--fasm build/oss/Basys3Top.fasm \
+		-o fasm=build/oss/Basys3Top.fasm \
 		--log build/oss/nextpnr_basys.log \
-		--placer heap \
-		--router router1 \
-		--freq 100 \
-		--timing-allow-fail
-	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/fasm2frames \
+		--router router2 \
+		--tmg-ripup \
+		--placer-heap-alpha 0.25 \
+		--placer-heap-timingweight 20 \
+		--placer-heap-critexp 3 \
+		--freq 50
+	PYTHONPATH=$(OSS_DIR)/prjxray $(OSS_DIR)/venv/bin/python3 $(OSS_DIR)/prjxray/utils/fasm2frames.py \
 		--part xc7a35tcpg236-1 \
 		--db-root $(XRAY_DB) \
-		build/oss/Basys3Top.fasm > build/oss/Basys3Top.frames
+		build/oss/Basys3Top.fasm build/oss/Basys3Top.frames
 	$(OSS_DIR)/prjxray/build/tools/xc7frames2bit \
 		--part_file $(XRAY_DB)/xc7a35tcpg236-1/part.yaml \
 		--part_name xc7a35tcpg236-1 \
